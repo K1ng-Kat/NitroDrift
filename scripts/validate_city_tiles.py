@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 
 NS={"c":"http://www.collada.org/2005/11/COLLADASchema"}
 folder=Path(__file__).resolve().parents[1]/"NitroDrift/Assets.scnassets/City"
-for name in ("CityBlock0","CityBlock1","CityBlock2","QuaysideBridge","QuaysidePalm"):
+for name in ("CityBlock0","CityBlock1","CityBlock2","QuaysideBridge","QuaysidePalm","QuaysideSkyline"):
     root=ET.parse(folder/(name+".dae")).getroot()
     ids=[e.get("id") for e in root.iter() if e.get("id")]
     assert len(ids)==len(set(ids))
@@ -27,6 +27,7 @@ for name in ("CityBlock0","CityBlock1","CityBlock2","QuaysideBridge","QuaysidePa
             if not source.get("id").endswith("position"):continue
             for x,y,z in zip(a[::3],a[1::3],a[2::3]):
                 if name.startswith("CityBlock"): assert max(abs(x),abs(z))<=62 and y>=0
+                if name=="QuaysideSkyline": assert abs(z)<33 and abs(x)>10.9 and 0<=y<180
                 if name=="QuaysideBridge" and abs(x)<=10.9: assert y>=4.7
         tri=mesh.find("c:triangles",NS);ix=list(map(int,tri.find("c:p",NS).text.split()))
         assert len(ix)==int(tri.get("count"))*3

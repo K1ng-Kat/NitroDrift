@@ -312,14 +312,12 @@ final class StreetSystems {
         for wheel in assembly.wheels {
             let pose = wheel.convertTransform(SCNMatrix4Identity, to: model)
             wheel.removeFromParentNode()
-            let rolling = wheel.flattenedClone()
-            rolling.transform = pose
-            axles.addChildNode(rolling)
+            wheel.transform = pose
+            axles.addChildNode(wheel)
         }
         let template = SCNNode()
-        let detailed = model.flattenedClone()
-        detailed.name = "close-body"
-        template.addChildNode(detailed)
+        model.name = "close-body"
+        template.addChildNode(model)
         let silhouette = SculptedCarShell.make(paint: paint)
         let cabin = SCNBox(width: 1.55, height: 0.39, length: 1.75, chamferRadius: 0.18)
         cabin.firstMaterial = VehicleArt.mat(UIColor(white: 0.095, alpha: 1), metal: 0.34, rough: 0.16)
@@ -338,6 +336,7 @@ final class StreetSystems {
 
     private func makeVehicle(finish: CarPaint, police: Bool = false) -> SCNNode {
         let root = vehicleTemplate(finish: finish).clone()
+        root.name = "traffic-vehicle"
         if police {
             let roofHeight = root.boundingBox.max.y
             for x: Float in [-0.29, 0.29] {

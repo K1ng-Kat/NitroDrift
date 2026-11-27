@@ -68,6 +68,7 @@ final class SimulatorCapture {
             "wheelPivots": world.activeWheelPivots, "authoredCity": world.authoredBlocksLoaded,
             "viewportWidth": Double(view.bounds.width), "viewportHeight": Double(view.bounds.height),
             "nativeWidth": Double(screen.nativeBounds.width), "nativeHeight": Double(screen.nativeBounds.height),
+            "bridgeApproachObstructions": world.bridgeApproachObstructions(),
             "source": "iPhone simulator display link"
         ]
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted]) {

@@ -140,6 +140,28 @@ def block(variant):
     m.save("CityBlock"+str(variant))
 
 
+def skyline():
+    rng = random.Random(0x71D1F7)
+    model = Model()
+    for axis in range(-510, 511, 31):
+        if abs(axis) < 31:
+            continue
+        kind = rng.randrange(4)
+        width = rng.uniform(17, 32)
+        depth = rng.uniform(18, 32)
+        height = 30 + 19*kind + rng.uniform(0, 20)
+        offset = rng.uniform(-16, 16)
+        mat = "silverglass" if kind % 2 else "glass"
+        ring = footprint(axis, offset, width, depth, kind)
+        model.prism(mat, ring, 0, height)
+        crown = height * (0.21 if kind == 3 else 0.10)
+        model.prism(mat, footprint(axis, offset, width*.73, depth*.74, kind), height, height+crown)
+        model.prism("slate", footprint(axis, offset, width*.75, depth*.76, kind), height+crown, height+crown+1)
+        if kind == 3:
+            model.beam("steel", (axis,height+crown,offset), (axis,height+crown+10,offset), .62)
+    model.save("QuaysideSkyline")
+
+
 def bridge():
     m=Model()
     for z in (-29,-46,-63,-80,-97,-114):
@@ -222,5 +244,6 @@ def palm():
 
 if __name__=="__main__":
     for variant in range(3):block(variant)
+    skyline()
     bridge()
     palm()

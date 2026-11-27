@@ -8,6 +8,23 @@ final class DrivingWorld {
     let scene = SCNScene()
     #if DEBUG
     var holdingCaptureFrame = false
+    func bridgeApproachObstructions() -> [String] {
+        var obstacles = Set<String>()
+        for root in scene.rootNode.childNodes {
+            // All terrain is static. AI cars and the driver can move through the test line.
+            guard root.name != "player-car", root.name != "traffic-vehicle" else { continue }
+            for x: Float in [-2, 2] {
+                let start = root.convertPosition(SCNVector3(x,1.55,22), from: scene.rootNode)
+                let end = root.convertPosition(SCNVector3(x,1.55,-110), from: scene.rootNode)
+                let options: [String:Any] = [SCNHitTestOption.backFaceCulling.rawValue: false,
+                                             SCNHitTestOption.ignoreHiddenNodes.rawValue: true]
+                if let hit = root.hitTestWithSegment(from: start, to: end, options: options).first {
+                    obstacles.insert((root.name ?? "world") + "/" + (hit.node.name ?? "mesh"))
+                }
+            }
+        }
+        return obstacles.sorted()
+    }
     private(set) var capturedDrivingTime = 0.0
     #endif
     var activeWheelPivots: Int { wheelNodes.count }
@@ -61,7 +78,6 @@ final class DrivingWorld {
     private var usingAuthoredCity = false
     private let cinematicDetails = SCNNode()
     private var cinematicFixtures: [SCNNode] = []
-    private let distantCity = SCNNode()
 
     init() {
         scene.rootNode.addChildNode(streetLampLights)
@@ -69,9 +85,6 @@ final class DrivingWorld {
         cinematicDetails.name = "cinematic-streetscape"
         scene.rootNode.addChildNode(cinematicDetails)
         buildCinematicDetails()
-        distantCity.name = "distant-skyline"
-        scene.rootNode.addChildNode(distantCity)
-        buildDistantSkyline()
         createCar()
         createCamera()
         makeGhost()
@@ -815,51 +828,6 @@ final class DrivingWorld {
             }
         }
         scene.rootNode.addChildNode(entrances)
-    }
-
-    private func buildDistantSkyline() {
-        let glazing = (0..<4).map { AuthoredCity.skylineMaterial(for: $0) }
-        let trim = material(UIColor(red: 0.47, green: 0.55, blue: 0.60, alpha: 1), roughness: 0.47)
-        func towerSection(_ w: CGFloat, _ h: CGFloat, _ d: CGFloat, y: CGFloat, surface: SCNMaterial) -> SCNNode {
-            let box = SCNBox(width: w, height: h, length: d, chamferRadius: min(0.7, h/4))
-            box.chamferSegmentCount = 1
-            box.firstMaterial = surface
-            let node = SCNNode(geometry: box)
-            node.position.y = Float(y)
-            node.castsShadow = false
-            return node
-        }
-        var seed: UInt64 = 0x71D1F7
-        func next(_ limit: Int) -> Int {
-            seed = 2862933555777941757 &* seed &+ 3037000493
-            return Int((seed >> 33) % UInt64(limit))
-        }
-        for side in 0..<4 {
-            let edgeGroup = SCNNode()
-            for index in 0..<34 {
-                let band = next(4)
-                let height = CGFloat(27 + band*21 + next(26))
-                let width = CGFloat(15 + next(19))
-                let depth = CGFloat(18 + next(23))
-                let node = SCNNode()
-                node.addChildNode(towerSection(width, height, depth, y: height/2, surface: glazing[band]))
-                let crown = height * (index.isMultiple(of: 4) ? 0.24 : 0.11)
-                node.addChildNode(towerSection(width*0.72, crown, depth*0.74,
-                                               y: height+crown/2, surface: glazing[band]))
-                node.addChildNode(towerSection(width*0.75, 1.1, depth*0.77,
-                                               y: height+crown+0.5, surface: trim))
-                if index.isMultiple(of: 4) {
-                    node.addChildNode(towerSection(0.8, 9.0, 0.8, y: height+crown+5.4, surface: trim))
-                }
-                let axis = Float(-510 + index * 31)
-                let edge = Float(525 + next(62)) * (side.isMultiple(of: 2) ? -1 : 1)
-                // Keep a clear horizon through the centerline of each boulevard.
-                if abs(axis) < 21 { continue }
-                node.position = side < 2 ? SCNVector3(axis, 0, edge) : SCNVector3(edge, 0, axis)
-                edgeGroup.addChildNode(node)
-            }
-            distantCity.addChildNode(edgeGroup.flattenedClone())
-        }
     }
 
     private func createCar() {

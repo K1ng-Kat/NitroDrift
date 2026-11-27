@@ -47,6 +47,7 @@ native=max(r["nativeWidth"],r["nativeHeight"])/min(r["nativeWidth"],r["nativeHei
 assert ratio>1 and abs(ratio/native-1)<.06, "Scene does not fill the landscape display"
 assert r["easyDrive"]==(sys.argv[2]=="YES"), "Requested driving mode was not selected"
 assert r["peakKPH"]>=5, "Vehicle did not accelerate with the selected controls"
+assert r["bridgeApproachObstructions"] == [], f"Static geometry obstructs Quayside: {r}"
 assert r["wheelPivots"]==4 and r["authoredCity"] and r["residentStreets"]>0
 PY_CHECK
     # simctl on a portrait-oriented host can store landscape contents sideways.

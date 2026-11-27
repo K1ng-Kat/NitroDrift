@@ -6,7 +6,6 @@ enum AuthoredCity {
     private static let folder = "Assets.scnassets/City"
     private static let glazing = SCNMaterial()
     private static let silver = SCNMaterial()
-    private static var skylineGlazing: [Int: SCNMaterial] = [:]
 
     private static func image(_ name: String, _ ext: String) -> UIImage? {
         guard let url = Bundle.main.url(forResource: name, withExtension: ext, subdirectory: folder) else { return nil }
@@ -30,21 +29,9 @@ enum AuthoredCity {
         }
     }
 
-    static func skylineMaterial(for band: Int) -> SCNMaterial {
-        if let material = skylineGlazing[band] { return material }
-        let base = band.isMultiple(of: 2) ? glazing : silver
-        guard let material = base.copy() as? SCNMaterial else { return base }
-        let tiling = SCNMatrix4MakeScale(Float(2 + band % 3), Float(4 + band * 2), 1)
-        material.diffuse.contentsTransform = tiling
-        material.emission.contentsTransform = tiling
-        material.multiply.contents = UIColor(white: 0.71 + CGFloat(band) * 0.065, alpha: 1)
-        skylineGlazing[band] = material
-        return material
-    }
-
     static func setLighting(_ time: StreetTimeOfDay) {
         let intensity: CGFloat = time == .night ? 0.76 : time == .sunset ? 0.16 : 0.015
-        for mat in [glazing, silver] + Array(skylineGlazing.values) { mat.emission.intensity = intensity }
+        for mat in [glazing, silver] { mat.emission.intensity = intensity }
     }
 
     private static func load(_ name: String) -> SCNNode? {
@@ -83,7 +70,22 @@ enum AuthoredCity {
     @discardableResult
     static func install(in scene: SCNScene) -> Bool {
         prepareGlazing()
-        if let bridge = load("QuaysideBridge") { scene.rootNode.addChildNode(bridge.clone()) }
+        if let skyline = load("QuaysideSkyline") {
+            for side in 0..<4 {
+                let strip = SCNNode()
+                strip.name = "waterfront-skyline"
+                let edge: Float = side.isMultiple(of: 2) ? -567 : 567
+                strip.position = side < 2 ? SCNVector3(0,0,edge) : SCNVector3(edge,0,0)
+                strip.eulerAngles.y = side < 2 ? 0 : .pi/2
+                strip.addChildNode(skyline.clone())
+                scene.rootNode.addChildNode(strip)
+            }
+        }
+        if let bridge = load("QuaysideBridge") {
+            let span = bridge.clone()
+            span.name = "quayside-bridge"
+            scene.rootNode.addChildNode(span)
+        }
         if let palm = load("QuaysidePalm") {
             for (i,z) in [-128,-106,-47,-22,21,53,91,123].enumerated() {
                 for side in [-1,1] {
@@ -101,7 +103,9 @@ enum AuthoredCity {
         guard !tiles.isEmpty else { return false }
         for xi in 0..<6 {
             for zi in 0..<6 {
-                let tile = tiles[(xi*7+zi)%tiles.count].clone()
+                let tile = SCNNode()
+                tile.name = "city-block-\(xi)-\(zi)"
+                tile.addChildNode(tiles[(xi*7+zi)%tiles.count].clone())
                 tile.position = SCNVector3(Float(xi*150-375),0,Float(zi*150-375))
                 if (xi+zi).isMultiple(of: 2) { tile.eulerAngles.y = .pi }
                 // Set the waterfront blocks back on the west side of the opening straight.

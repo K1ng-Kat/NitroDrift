@@ -87,7 +87,7 @@ jobs:
             ${{ runner.temp }}/build-size.json
           compression-level: 0
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
       - name: Build and drive on the simulator
         run: |
           set -euo pipefail
@@ -101,4 +101,4 @@ jobs:
           name: gameplay-and-timing
           path: ${{ runner.temp }}/race-captures
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 30
