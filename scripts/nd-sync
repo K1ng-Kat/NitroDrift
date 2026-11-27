@@ -31,6 +31,10 @@ fi
 # protected. Never force-reset the branch or silently overwrite a shared scheme.
 metadata_paths=()
 shared_paths=()
+if ! status_output="$(git status --porcelain=v1 --untracked-files=all)"; then
+  printf '❌ Unable to read Git working tree. No files changed.\n'
+  exit 1
+fi
 while IFS= read -r line; do
   [[ -z "$line" ]] && continue
   status="${line:0:2}"
@@ -61,7 +65,7 @@ while IFS= read -r line; do
       exit 1
       ;;
   esac
-done < <(git status --porcelain=v1 --untracked-files=all)
+done <<< "$status_output"
 
 printf '🔄 Fetching latest GitHub main...\n'
 git fetch origin main
@@ -69,7 +73,7 @@ if ! git merge-base --is-ancestor HEAD origin/main; then
   printf '⚠️ Local main has commits not on GitHub. No force-reset attempted.\n'
   exit 1
 fi
-for path in "${shared_paths[@]}"; do
+for path in ${shared_paths[@]+"${shared_paths[@]}"}; do
   if git cat-file -e "origin/main:$path" 2>/dev/null; then
     printf '⚠️ Incoming file conflicts with your local Xcode scheme: %s\n' "$path"
     printf 'No files overwritten. Save the scheme elsewhere first.\n'
@@ -79,16 +83,16 @@ done
 
 backup_root="$HOME/Documents/.nd-sync-backups"
 backup_dir=''
-if (( ${#metadata_paths[@]} > 0 )); then
+if [[ -n "${metadata_paths[*]:-}" ]]; then
   mkdir -p "$backup_root"
   backup_dir="$(mktemp -d "$backup_root/recovery.XXXXXXXX")"
-  for path in "${metadata_paths[@]}"; do
+  for path in ${metadata_paths[@]+"${metadata_paths[@]}"}; do
     mkdir -p "$backup_dir/local/$(dirname "$path")" "$backup_dir/base/$(dirname "$path")"
     cp -p "$path" "$backup_dir/local/$path"
     git show "HEAD:$path" > "$backup_dir/base/$path"
   done
   printf '🛡️ Backed up personal Xcode settings outside the repository.\n'
-  for path in "${metadata_paths[@]}"; do
+  for path in ${metadata_paths[@]+"${metadata_paths[@]}"}; do
     git restore --worktree -- "$path"
   done
 fi
@@ -96,7 +100,7 @@ fi
 printf '📥 Updating local project...\n'
 if ! git merge --ff-only origin/main; then
   if [[ -n "$backup_dir" ]]; then
-    for path in "${metadata_paths[@]}"; do
+    for path in ${metadata_paths[@]+"${metadata_paths[@]}"}; do
       cp -p "$backup_dir/local/$path" "$path"
     done
   fi
@@ -105,7 +109,7 @@ if ! git merge --ff-only origin/main; then
 fi
 
 had_conflict=0
-for path in "${metadata_paths[@]}"; do
+for path in ${metadata_paths[@]+"${metadata_paths[@]}"}; do
   if [[ "$path" == 'NitroDrift.xcodeproj/project.pbxproj' ]] &&
      [[ -f "$path" ]] && ! cmp -s "$backup_dir/base/$path" "$path"; then
     if git merge-file -p --diff3 "$backup_dir/local/$path" \
@@ -148,7 +152,7 @@ if [[ -n "$backup_dir" ]]; then
 fi
 
 printf '\n✅ NITRODRIFT GITHUB SYNC COMPLETE!\n'
-if (( ${#metadata_paths[@]} > 0 || ${#shared_paths[@]} > 0 )); then
+if [[ -n "${metadata_paths[*]:-}" || -n "${shared_paths[*]:-}" ]]; then
   if [[ -n "$backup_dir" && -f "$backup_dir/unrecovered-edits.txt" ]]; then
     printf '✅ GitHub main updated; signing changes recovered.\n'
     printf '⚠️ Other local Xcode project edits still require review of the backup.\n'
