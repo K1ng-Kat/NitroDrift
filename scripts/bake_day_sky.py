@@ -3,7 +3,7 @@ import math
 from pathlib import Path
 import sys
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageEnhance, ImageDraw, ImageFilter
 
 OUT = Path(__file__).resolve().parents[1] / "NitroDrift/Assets.scnassets/Environment"
 
@@ -48,10 +48,34 @@ def bake(src):
         brightness=hdr @ np.array([.2126,.7152,.0722])
         cloud=np.clip((np.log2(np.maximum(.01,brightness))+.9)/3.4,0,1)[:,:,None]
         t=np.clip(np.sin(elev),0,1)[:,:,None]
-        clear=(1-t)*np.array([179,211,226])+t*np.array([61,132,191])
+        # A richer blue grade keeps the daylight scene from washing out into
+        # the pale cyan sky that made the old city look flat.
+        clear=(1-t)*np.array([179,211,232])+t*np.array([31,101,205])
         mist=np.clip(np.sin(np.maximum(elev,0))*6.2,0,1)[:,:,None]
         sky=clear+(np.array([239,245,244])-clear)*cloud*mist*.83
-        Image.fromarray(np.uint8(np.clip(sky,0,255))).save(OUT/f"day-sky-{name}.jpg",quality=93,subsampling=0)
+        face=Image.fromarray(np.uint8(np.clip(sky,0,255)), mode="RGB")
+        face=ImageEnhance.Color(face).enhance(1.22)
+        face=ImageEnhance.Contrast(face).enhance(1.08)
+        if name=="nz":
+            # The forward face carries a warm sun and restrained lens ghosts,
+            # giving the chase camera the high-speed glow of a console racer.
+            flare=Image.new("RGBA", face.size, (0,0,0,0))
+            glow=ImageDraw.Draw(flare)
+            center=(410, 430)
+            for radius,alpha in [(145,7),(102,10),(70,17),(42,28)]:
+                glow.ellipse((center[0]-radius,center[1]-radius,
+                              center[0]+radius,center[1]+radius),
+                             fill=(255,234,177,alpha))
+            flare=flare.filter(ImageFilter.GaussianBlur(17))
+            face=Image.alpha_composite(face.convert("RGBA"),flare)
+            flare=Image.new("RGBA", face.size, (0,0,0,0))
+            glow=ImageDraw.Draw(flare)
+            glow.ellipse((center[0]-23,center[1]-23,center[0]+23,center[1]+23),
+                         fill=(255,249,218,170))
+            for x,y,r,a in [(278,450,12,22),(185,463,7,17),(522,412,5,14)]:
+                glow.ellipse((x-r,y-r,x+r,y+r),fill=(255,235,184,a))
+            face=Image.alpha_composite(face,flare)
+        face.convert("RGB").save(OUT/f"day-sky-{name}.jpg",quality=95,subsampling=0)
 
 
 if __name__=="__main__": bake(sys.argv[1])

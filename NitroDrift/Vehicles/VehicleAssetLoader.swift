@@ -114,8 +114,8 @@ enum VehicleAssetLoader {
         }
         let jet = SCNMaterial()
         jet.lightingModel = .constant
-        jet.diffuse.contents = UIColor(red: 0.39, green: 0.80, blue: 1, alpha: 0.76)
-        jet.emission.contents = UIColor(red: 0.12, green: 0.40, blue: 1, alpha: 1)
+        jet.diffuse.contents = UIColor(red: 0.70, green: 0.25, blue: 1, alpha: 0.82)
+        jet.emission.contents = UIColor(red: 0.42, green: 0.08, blue: 1, alpha: 1)
         jet.blendMode = .add; jet.writesToDepthBuffer = false
         let nozzle = SCNCone(topRadius: 0, bottomRadius: 0.075, height: 0.53)
         nozzle.radialSegmentCount = 12; nozzle.firstMaterial = jet

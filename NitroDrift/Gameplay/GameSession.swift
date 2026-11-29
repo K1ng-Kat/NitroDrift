@@ -178,7 +178,7 @@ final class GameSession: ObservableObject {
         brakeLevel = s.integer(forKey: "brakeLevel")
         nitroLevel = s.integer(forKey: "nitroLevel")
         bestSprintDistance = s.integer(forKey: "bestSprintDistance")
-        paint = CarPaint(rawValue: s.string(forKey: "paint") ?? "") ?? .electricBlue
+        paint = CarPaint(rawValue: s.string(forKey: "paint") ?? "") ?? .venom
         carStyle = CarStyle(rawValue: s.integer(forKey: "carStyle")) ?? .street
         ownedCarStyles = Set((s.array(forKey: "ownedCars") as? [Int] ?? [0]) + [0])
         hapticsEnabled = s.object(forKey: "haptics") as? Bool ?? true

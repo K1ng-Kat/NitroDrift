@@ -20,7 +20,7 @@ enum VehicleArt {
         let steel = mat(UIColor(red: 0.43, green: 0.49, blue: 0.57, alpha: 1), metal: 0.85, rough: 0.25)
         let headlamp = emissive(UIColor(red: 0.80, green: 0.94, blue: 1, alpha: 1), strength: 1.4)
         let tailLamp = emissive(UIColor(red: 1, green: 0.06, blue: 0.09, alpha: 1), strength: 1.5)
-        let orange = emissive(UIColor(red: 1.0, green: 0.28, blue: 0.04, alpha: 1), strength: 1.3)
+        let orange = emissive(UIColor(red: 0.66, green: 0.16, blue: 1.0, alpha: 1), strength: 1.45)
 
         func box(_ w: CGFloat, _ h: CGFloat, _ l: CGFloat, at x: Float, _ y: Float, _ z: Float,
                  material: SCNMaterial, bevel: CGFloat = 0.02, parent: SCNNode? = nil) -> SCNNode {

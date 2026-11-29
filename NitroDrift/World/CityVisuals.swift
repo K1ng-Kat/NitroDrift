@@ -139,6 +139,41 @@ enum CityVisuals {
         return node
     }
 
+    /// A restrained camera-mounted sun bloom makes the daylight chase view
+    /// read like a bright, high-speed racing shot without another render pass.
+    static func sunFlare() -> SCNNode {
+        let size = CGSize(width: 256, height: 256)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { render in
+            let colors = [UIColor(white: 1, alpha: 0.92).cgColor,
+                          UIColor(red: 1, green: 0.74, blue: 0.38, alpha: 0.24).cgColor,
+                          UIColor.white.withAlphaComponent(0).cgColor] as CFArray
+            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                            colors: colors, locations: [0, 0.24, 1]) else { return }
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            render.cgContext.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
+                                                endCenter: center, endRadius: size.width * 0.5,
+                                                options: [])
+        }
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = image
+        material.blendMode = .add
+        material.writesToDepthBuffer = false
+        material.readsFromDepthBuffer = false
+        let plane = SCNPlane(width: 4.6, height: 4.6)
+        plane.firstMaterial = material
+        let node = SCNNode(geometry: plane)
+        node.name = "daylight-sun-flare"
+        node.position = SCNVector3(7.0, 3.9, -18.0)
+        node.opacity = 0.58
+        node.renderingOrder = 100
+        node.castsShadow = false
+        return node
+    }
+
     // Cached PBR normal maps. Small periodic sine derivatives produce seamless
     // tiled road microdetail without shipping copyrighted texture files.
     private static let cachedRoadNormals = makeNormalTexture(wet: false)

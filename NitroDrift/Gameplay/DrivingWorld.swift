@@ -74,6 +74,7 @@ final class DrivingWorld {
     private lazy var lampMesh = makeStreetLampMesh()
     private var ambientLight: SCNLight?
     private var nitroLight: SCNLight?
+    private var sunFlareNode: SCNNode?
     private var displayedTimeOfDay: StreetTimeOfDay?
     private var usingAuthoredCity = false
     private let cinematicDetails = SCNNode()
@@ -178,6 +179,7 @@ final class DrivingWorld {
         AuthoredCity.setLighting(mode)
         let sky = CityVisuals.sky(mode)
         scene.background.contents = CityVisuals.background(mode)
+        sunFlareNode?.isHidden = mode != .day
         if mode == .night {
             scene.lightingEnvironment.contents = CityVisuals.urbanLightingProbe() ?? sky
         } else if let probe = Bundle.main.url(forResource: mode == .day ? "plaza-day" : "overpass-sunset",
@@ -904,6 +906,9 @@ final class DrivingWorld {
         camera.camera?.zNear = 0.08
         camera.camera?.zFar = 840
         camera.position = SCNVector3(3.5, 4, 47)
+        let flare = CityVisuals.sunFlare()
+        camera.addChildNode(flare)
+        sunFlareNode = flare
         scene.rootNode.addChildNode(camera)
     }
 
