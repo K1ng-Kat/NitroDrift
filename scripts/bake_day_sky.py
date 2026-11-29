@@ -56,12 +56,12 @@ def bake(src):
         face=Image.fromarray(np.uint8(np.clip(sky,0,255)), mode="RGB")
         face=ImageEnhance.Color(face).enhance(1.22)
         face=ImageEnhance.Contrast(face).enhance(1.08)
-        if name=="nz":
+        if name in ("nz", "pz"):
             # The forward face carries a warm sun and restrained lens ghosts,
             # giving the chase camera the high-speed glow of a console racer.
             flare=Image.new("RGBA", face.size, (0,0,0,0))
             glow=ImageDraw.Draw(flare)
-            center=(410, 430)
+            center=(410, 405)
             for radius,alpha in [(145,7),(102,10),(70,17),(42,28)]:
                 glow.ellipse((center[0]-radius,center[1]-radius,
                               center[0]+radius,center[1]+radius),
