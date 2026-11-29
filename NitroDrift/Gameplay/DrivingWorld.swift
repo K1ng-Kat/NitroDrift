@@ -188,13 +188,13 @@ final class DrivingWorld {
         }
         switch mode {
         case .day:
-            ambientLight?.intensity = 260
-            ambientLight?.color = UIColor(red: 0.77, green: 0.87, blue: 1, alpha: 1)
-            directionalLight?.intensity = 1540
-            directionalLight?.color = UIColor(red: 1, green: 0.94, blue: 0.82, alpha: 1)
-            scene.lightingEnvironment.intensity = 0.96
-            scene.fogColor = UIColor(red: 0.54, green: 0.68, blue: 0.78, alpha: 1)
-            camera.camera?.exposureOffset = -0.29
+            ambientLight?.intensity = 340
+            ambientLight?.color = UIColor(red: 0.70, green: 0.84, blue: 1, alpha: 1)
+            directionalLight?.intensity = 1480
+            directionalLight?.color = UIColor(red: 1, green: 0.92, blue: 0.78, alpha: 1)
+            scene.lightingEnvironment.intensity = 1.06
+            scene.fogColor = UIColor(red: 0.49, green: 0.65, blue: 0.77, alpha: 1)
+            camera.camera?.exposureOffset = -0.46
         case .sunset:
             ambientLight?.intensity = 720
             ambientLight?.color = UIColor(red: 0.81, green: 0.70, blue: 0.78, alpha: 1)
@@ -224,10 +224,10 @@ final class DrivingWorld {
         let cinematic = quality != .balanced
         let ultra = quality == .ultra
         camera.camera?.wantsHDR = cinematic
-        camera.camera?.bloomIntensity = ultra ? 0.34 : cinematic ? 0.24 : 0
+        camera.camera?.bloomIntensity = ultra ? 0.26 : cinematic ? 0.16 : 0
         camera.camera?.motionBlurIntensity = UIAccessibility.isReduceMotionEnabled ? 0 : ultra ? 0.16 : cinematic ? 0.08 : 0
         camera.camera?.vignettingIntensity = cinematic ? 0.26 : 0
-        camera.camera?.screenSpaceAmbientOcclusionIntensity = ultra ? 0.47 : cinematic ? 0.32 : 0
+        camera.camera?.screenSpaceAmbientOcclusionIntensity = ultra ? 0.58 : cinematic ? 0.40 : 0
         directionalLight?.castsShadow = cinematic
         directionalLight?.shadowSampleCount = ultra ? 8 : cinematic ? 4 : 1
         directionalLight?.shadowMapSize = ultra
@@ -428,14 +428,14 @@ final class DrivingWorld {
                 // Close, centered chase framing keeps the car visually present
                 // like a premium mobile racer instead of leaving it tiny at
                 // the bottom of a wide procedural map.
-                let trailingDistance = 5.55 + min(0.40, velocity * 0.010)
+                let trailingDistance = 6.65 + min(0.60, velocity * 0.012)
                 desiredX = positionX - forwardX * trailingDistance
-                desiredY = 2.03 + min(0.20, velocity * 0.005)
+                desiredY = 2.46 + min(0.28, velocity * 0.006)
                 desiredZ = positionZ - forwardZ * trailingDistance
-                targetX += forwardX * 13
-                targetY = 1.18
-                targetZ += forwardZ * 13
-                let anticipate = max(-2.5, min(2.5, dynamics.yawRate * 2.2))
+                targetX += forwardX * 16.5
+                targetY = 1.28
+                targetZ += forwardZ * 16.5
+                let anticipate = max(-2.8, min(2.8, dynamics.yawRate * 2.2))
                 targetX += cos(heading) * anticipate
                 targetZ += sin(heading) * anticipate
             }
@@ -456,7 +456,7 @@ final class DrivingWorld {
         let boosting = session.isBoosting && !UIAccessibility.isReduceMotionEnabled
         let boostFOV = boosting && velocity > 2 ? 6.0 : 0.0
         let desiredFOV = session.phase == .driving
-            ? 52.0 + min(6.0, velocity * 0.12) + boostFOV : 55.0
+            ? 57.0 + min(7.0, velocity * 0.14) + boostFOV : 58.0
         let oldFOV = Double(camera.camera?.fieldOfView ?? 68.0)
         camera.camera?.fieldOfView = CGFloat(oldFOV + (desiredFOV - oldFOV) * min(1, dt * 3.4))
 
@@ -510,25 +510,25 @@ final class DrivingWorld {
         let skyTexture = CityVisuals.sky(.sunset)
         scene.background.contents = skyTexture
         scene.lightingEnvironment.contents = skyTexture
-        scene.lightingEnvironment.intensity = 1.4
-        scene.fogColor = UIColor(red: 0.02, green: 0.03, blue: 0.065, alpha: 1)
-        scene.fogStartDistance = 150
-        scene.fogEndDistance = 440
+        scene.lightingEnvironment.intensity = 1.18
+        scene.fogColor = UIColor(red: 0.34, green: 0.48, blue: 0.60, alpha: 1)
+        scene.fogStartDistance = 185
+        scene.fogEndDistance = 860
 
         let ambient = SCNLight()
         ambient.type = .ambient
-        ambient.intensity = 480
+        ambient.intensity = 390
         ambientLight = ambient
-        ambient.color = UIColor(red: 0.53, green: 0.65, blue: 1, alpha: 1)
+        ambient.color = UIColor(red: 0.62, green: 0.76, blue: 1, alpha: 1)
         let ambientNode = SCNNode()
         ambientNode.light = ambient
         scene.rootNode.addChildNode(ambientNode)
 
         let moon = SCNLight()
         moon.type = .directional
-        moon.intensity = 1070
+        moon.intensity = 1180
         directionalLight = moon
-        moon.color = UIColor(red: 0.70, green: 0.79, blue: 0.98, alpha: 1)
+        moon.color = UIColor(red: 0.75, green: 0.84, blue: 1, alpha: 1)
         let moonNode = SCNNode()
         moonNode.light = moon
         moonNode.eulerAngles = SCNVector3(-0.95, -0.5, -0.3)
@@ -891,16 +891,16 @@ final class DrivingWorld {
 
     private func createCamera() {
         camera.camera = SCNCamera()
-        camera.camera?.fieldOfView = 70
+        camera.camera?.fieldOfView = 62
         camera.camera?.wantsHDR = true
-        camera.camera?.exposureOffset = -0.65
+        camera.camera?.exposureOffset = -0.48
         camera.camera?.wantsExposureAdaptation = false
-        camera.camera?.bloomIntensity = 0.24
+        camera.camera?.bloomIntensity = 0.18
         camera.camera?.bloomThreshold = 1.15
         camera.camera?.bloomBlurRadius = 8
-        camera.camera?.vignettingIntensity = 0.26
-        camera.camera?.screenSpaceAmbientOcclusionIntensity = 0.32
-        camera.camera?.screenSpaceAmbientOcclusionRadius = 1.9
+        camera.camera?.vignettingIntensity = 0.20
+        camera.camera?.screenSpaceAmbientOcclusionIntensity = 0.42
+        camera.camera?.screenSpaceAmbientOcclusionRadius = 2.2
         camera.camera?.zNear = 0.08
         camera.camera?.zFar = 840
         camera.position = SCNVector3(3.5, 4, 47)

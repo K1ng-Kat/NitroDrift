@@ -74,8 +74,13 @@ struct CarDynamics {
         let cgHeight = 0.53
         let throttle = clamp(max(input.gas ? 1.0 : 0.0, input.analogThrottle), 0, 1)
         let brake = clamp(max(input.brake ? 1.0 : 0.0, input.analogBrake), 0, 1)
-        let steeringInput = clamp(Double((input.right ? 1 : 0) - (input.left ? 1 : 0))
-                                  + input.touchSteering + input.analogSteering, -1, 1)
+        let rawSteeringInput = clamp(Double((input.right ? 1 : 0) - (input.left ? 1 : 0))
+                                     + input.touchSteering + input.analogSteering, -1, 1)
+        // A soft center gives the thumb room for tiny corrections while the
+        // outer range still reaches full lock quickly enough for hairpins.
+        let steeringInput = rawSteeringInput == 0
+            ? 0
+            : copysign(pow(abs(rawSteeringInput), 0.82), rawSteeringInput)
         let handbrake = input.handbrake || input.gamepadHandbrake
         let gears = [3.47, 2.17, 1.56, 1.16, 0.87, 0.70]
         let finalDrive = 3.34
@@ -135,12 +140,14 @@ struct CarDynamics {
         speed = max(0, speed + acceleration * dt)
         if throttle < 0.02 && speed < 0.22 { speed = 0 }
 
-        // A realistic steering rack has less effective steering angle at
-        // high speeds, and cannot snap instantly between full locks.
-        let maxSteer = (0.53 - 0.35 * clamp(speed / 62, 0, 1))
+        // An arcade rack stays calm on a straight and remains responsive when
+        // the player has to catch a corner at speed. The extra response keeps
+        // touch steering from feeling like it is fighting the camera.
+        let maxSteer = (0.64 - 0.25 * clamp(speed / 84, 0, 1))
             * (1 + Double(handling) * 0.013)
         let desiredSteer = maxSteer * steeringInput
-        steerAngle += (desiredSteer - steerAngle) * (1 - exp(-dt * 8.5))
+        let rackResponse = handbrake ? 12.0 : 14.0
+        steerAngle += (desiredSteer - steerAngle) * (1 - exp(-dt * rackResponse))
 
         let corneringStiffnessF = 69000.0 + Double(handling) * 4100
         let corneringStiffnessR = 77000.0 + Double(handling) * 4300
@@ -175,12 +182,24 @@ struct CarDynamics {
             lateralSpeed = 0
         }
         if assist {
-            // Optional electronic stability assist: gradually damp extremely
-            // large slips while preserving driver input and tire dynamics.
+            // Optional electronic stability assist. A small yaw target makes
+            // the car follow a thumb gesture immediately, while the physical
+            // tire forces still provide the speed, grip and drift character.
+            if !handbrake {
+                let steerFraction = maxSteer > 0 ? steerAngle / maxSteer : 0
+                let targetYaw = steerFraction * min(1.08, speed / 18.0)
+                let yawBlend = (1 - exp(-dt * (4.8 + min(speed, 32) * 0.045))) * 0.58
+                yawRate += (targetYaw - yawRate) * yawBlend
+                let targetLateral = targetYaw * min(speed, 30) * 0.085
+                let lateralBlend = (1 - exp(-dt * 3.0)) * 0.34
+                lateralSpeed += (targetLateral - lateralSpeed) * lateralBlend
+            }
+            // Gradually damp extreme slips while preserving driver input and
+            // tire dynamics. Handbrake remains deliberately playful.
             let sideslip = abs(atan2(lateralSpeed, max(1, speed)))
             if sideslip > 0.26 {
-                lateralSpeed *= exp(-dt * 2.4)
-                yawRate *= exp(-dt * 0.8)
+                lateralSpeed *= exp(-dt * (handbrake ? 1.2 : 3.0))
+                yawRate *= exp(-dt * (handbrake ? 0.55 : 1.15))
             }
         }
         heading += yawRate * dt
