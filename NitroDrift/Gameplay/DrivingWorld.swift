@@ -401,7 +401,7 @@ final class DrivingWorld {
         if let nitroLight {
             nitroLight.intensity = canNitro
                 ? (session.graphicsQuality == .ultra ? 780 : 460)
-                : cinematicJump ? 360 : 0
+                : cinematicJump ? 220 : 0
         }
 
         let slip = abs(frame.slipAngle)
@@ -912,7 +912,7 @@ final class DrivingWorld {
         boost.intensity = 0
         boost.attenuationStartDistance = 0.5
         boost.attenuationEndDistance = 7
-        boost.color = UIColor(red: 0.18, green: 0.72, blue: 1, alpha: 1)
+        boost.color = UIColor(red: 0.60, green: 0.14, blue: 1.0, alpha: 1)
         let boostNode = SCNNode()
         boostNode.position = SCNVector3(0, 0.42, 2.3)
         boostNode.light = boost
