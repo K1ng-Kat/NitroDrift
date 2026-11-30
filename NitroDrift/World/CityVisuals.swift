@@ -161,14 +161,15 @@ enum CityVisuals {
         material.lightingModel = .constant
         material.diffuse.contents = image
         material.blendMode = .add
+        material.isDoubleSided = true
         material.writesToDepthBuffer = false
         material.readsFromDepthBuffer = false
-        let plane = SCNPlane(width: 4.6, height: 4.6)
+        let plane = SCNPlane(width: 7.4, height: 7.4)
         plane.firstMaterial = material
         let node = SCNNode(geometry: plane)
         node.name = "daylight-sun-flare"
-        node.position = SCNVector3(7.0, 3.9, -18.0)
-        node.opacity = 0.58
+        node.position = SCNVector3(8.2, 4.9, -22.0)
+        node.opacity = 0.72
         node.renderingOrder = 100
         node.castsShadow = false
         return node
@@ -240,7 +241,10 @@ enum CityVisuals {
     }()
 
     static func background(_ mode: StreetTimeOfDay) -> Any {
-        if mode == .day, let dayCube { return dayCube }
+        // The authored daylight grade gives the chase view a clean horizon,
+        // visible sun disc and soft cloud layers. The cube remains available
+        // for callers that need a six-face environment map for lighting.
+        if mode == .day { return daylightSky }
         return sky(mode)
     }
 
@@ -310,17 +314,34 @@ enum CityVisuals {
                         context.fillEllipse(in: rect.offsetBy(dx: 28, dy: -7))
                     }
                 }
-                let sunY: CGFloat = mode == .sunset ? size.height * 0.68 : size.height * 0.34
-                let sunColor = UIColor(red: 1, green: 0.88, blue: 0.65, alpha: 1)
-                let sun = CGPoint(x: size.width * 0.73, y: sunY)
-                for radius in stride(from: 85.0, through: 17.0, by: -9) {
-                    sunColor.withAlphaComponent(0.012).setFill()
+                let sunY: CGFloat = mode == .sunset ? size.height * 0.68 : size.height * 0.31
+                let sunColor = UIColor(red: 1, green: 0.90, blue: 0.70, alpha: 1)
+                let sun = CGPoint(x: size.width * 0.76, y: sunY)
+                for radius in stride(from: CGFloat(190), through: CGFloat(20), by: CGFloat(-10)) {
+                    sunColor.withAlphaComponent(0.010 + (190 - radius) / 1900).setFill()
                     context.fillEllipse(in: CGRect(x: sun.x - radius, y: sun.y - radius,
                                                     width: radius * 2, height: radius * 2))
                 }
-                sunColor.withAlphaComponent(mode == .sunset ? 0.62 : 0.36).setFill()
-                context.fillEllipse(in: CGRect(x: sun.x - 9, y: sun.y - 9,
-                                                width: 18, height: 18))
+                sunColor.withAlphaComponent(mode == .sunset ? 0.78 : 0.56).setFill()
+                context.fillEllipse(in: CGRect(x: sun.x - 15, y: sun.y - 15,
+                                                width: 30, height: 30))
+                if mode == .day {
+                    // Very soft radial rays keep the sky photographic at a
+                    // distance without turning the horizon into a flat wash.
+                    context.saveGState()
+                    context.translateBy(x: sun.x, y: sun.y)
+                    context.rotate(by: -.18)
+                    for index in 0..<7 {
+                        let width: CGFloat = 8 + CGFloat(index % 2) * 7
+                        let length: CGFloat = 230 + CGFloat(index) * 28
+                        sunColor.withAlphaComponent(0.014).setFill()
+                        context.fill(CGRect(x: -width / 2,
+                                            y: -length - CGFloat(index) * 8,
+                                            width: width, height: length))
+                        context.rotate(by: .32)
+                    }
+                    context.restoreGState()
+                }
             }
         }
     }

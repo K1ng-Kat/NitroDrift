@@ -50,6 +50,8 @@ final class DrivingWorld {
     private var brakeLights: [SCNMaterial] = []
     private var wheelNodes: [SCNNode] = []
     private let rivalGhost = SCNNode()
+    private let stuntRival = SCNNode()
+    private var stuntRivalFlames: [SCNNode] = []
 
     private var dynamics = CarDynamics()
     private var positionX = 0.0
@@ -87,6 +89,7 @@ final class DrivingWorld {
         scene.rootNode.addChildNode(cinematicDetails)
         buildCinematicDetails()
         createCar()
+        createStuntRival()
         createCamera()
         makeGhost()
         _ = streets
@@ -170,6 +173,7 @@ final class DrivingWorld {
         } else {
             rivalGhost.isHidden = true
         }
+        updateStuntRival(session: session)
         updateCamera(delta, session: session)
     }
 
@@ -503,6 +507,34 @@ final class DrivingWorld {
             camera.eulerAngles.z = Float(roll)
         } else {
             camera.eulerAngles.z = 0
+        }
+    }
+
+    private func updateStuntRival(session: GameSession) {
+        guard session.phase == .driving, currentQuality != .balanced else {
+            stuntRival.isHidden = true
+            return
+        }
+        stuntRival.isHidden = false
+        let forwardX = sin(heading)
+        let forwardZ = -cos(heading)
+        let rightX = cos(heading)
+        let rightZ = sin(heading)
+        let phase = elapsed * 1.45
+        let lift = 2.12 + sin(phase) * 0.34
+        let side = 4.8 + sin(phase * 0.63) * 0.35
+        stuntRival.position = SCNVector3(
+            Float(positionX + forwardX * 34.0 + rightX * side),
+            Float(lift),
+            Float(positionZ + forwardZ * 34.0 + rightZ * side))
+        stuntRival.eulerAngles = SCNVector3(
+            Float(-0.10 + sin(phase * 1.2) * 0.035),
+            Float(-heading),
+            Float(0.12 + sin(phase) * 0.08))
+        for (index, flame) in stuntRivalFlames.enumerated() {
+            flame.isHidden = false
+            let pulse = 0.82 + 0.18 * sin(phase * 9 + Double(index))
+            flame.scale = SCNVector3(Float(pulse), Float(pulse), Float(pulse))
         }
     }
 
@@ -850,6 +882,25 @@ final class DrivingWorld {
         car.addChildNode(vehicleVisual)
         car.addChildNode(CityVisuals.vehicleShadow())
         installCarGeometry(style: .street)
+    }
+
+    private func createStuntRival() {
+        stuntRival.name = "cinematic-stunt-rival"
+        let paint = VehicleArt.mat(CarPaint.inferno.color, metal: 0.62, rough: 0.18)
+        if let assembly = VehicleAssetLoader.installIfAvailable(style: .hyper,
+                                                                  into: stuntRival,
+                                                                  paint: paint,
+                                                                  finish: .inferno) {
+            stuntRivalFlames = assembly.flames
+            stuntRivalFlames.forEach { $0.isHidden = false }
+        } else {
+            let body = SCNBox(width: 2.15, height: 0.70, length: 4.25, chamferRadius: 0.22)
+            body.firstMaterial = paint
+            stuntRival.addChildNode(SCNNode(geometry: body))
+        }
+        stuntRival.scale = SCNVector3(0.80, 0.80, 0.80)
+        stuntRival.isHidden = true
+        scene.rootNode.addChildNode(stuntRival)
     }
 
     private func installCarGeometry(style: CarStyle) {

@@ -15,15 +15,21 @@ enum AuthoredCity {
 
     private static func prepareGlazing() {
         let color = image("facade-day", "jpg"), lit = image("facade-lit", "png")
+        let normal = image("facade-normal", "png")
+        let roughness = image("facade-roughness", "png")
         glazing.name = "glass"
         silver.name = "silverglass"
         for (index, mat) in [glazing, silver].enumerated() {
             mat.lightingModel = .physicallyBased
             mat.diffuse.contents = color
             mat.emission.contents = lit
-            mat.roughness.contents = index == 0 ? 0.22 : 0.16
+            mat.normal.contents = normal
+            mat.normal.intensity = 0.28
+            mat.roughness.contents = roughness ?? (index == 0 ? 0.22 : 0.16)
             mat.metalness.contents = index == 0 ? 0.38 : 0.61
-            for channel in [mat.diffuse, mat.emission] {
+            mat.clearCoat.contents = index == 0 ? 0.42 : 0.58
+            mat.clearCoatRoughness.contents = index == 0 ? 0.14 : 0.10
+            for channel in [mat.diffuse, mat.emission, mat.normal, mat.roughness] {
                 channel.wrapS = .repeat
                 channel.wrapT = .repeat
                 channel.mipFilter = .linear

@@ -96,3 +96,25 @@ for floor in range(4):
 
 im.save(out/"facade-day.jpg",quality=96,subsampling=0)
 night.save(out/"facade-lit.png",optimize=True)
+
+# Matched micro-surface maps keep the window wall from reading as a flat
+# painted atlas once the camera gets close to a tower. The normal map is
+# derived from the authored luminance so mullions and recessed bays catch the
+# daylight direction consistently with the colour map.
+gray=im.convert("L")
+normal=Image.new("RGB", im.size)
+npix=normal.load(); gp=gray.load()
+for y in range(size):
+    for x in range(size):
+        left=gp[max(0,x-1),y]; right=gp[min(size-1,x+1),y]
+        up=gp[x,max(0,y-1)]; down=gp[x,min(size-1,y+1)]
+        nx=max(-1,min(1,(right-left)/96.0))
+        ny=max(-1,min(1,(down-up)/96.0))
+        nz=1.0
+        length=math.sqrt(nx*nx+ny*ny+nz*nz)
+        npix[x,y]=(round((nx/length*0.5+0.5)*255),
+                   round((ny/length*0.5+0.5)*255),
+                   round((nz/length*0.5+0.5)*255))
+normal.save(out/"facade-normal.png", optimize=True)
+rough=gray.point(lambda value: max(44, min(210, 205-int(value*0.48))))
+rough.save(out/"facade-roughness.png", optimize=True)
