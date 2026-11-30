@@ -60,6 +60,9 @@ final class DrivingWorld {
     private var velocity = 0.0
     private var currentNitro = 100.0
     private var boostNeedsRelease = false
+    private var stuntJumpUsed = false
+    private var airborneHeight = 0.0
+    private var airborneVelocity = 0.0
     private var elapsed = 0.0
     private var hudElapsed = 0.0
     private var driftElapsed = 0.0
@@ -257,11 +260,18 @@ final class DrivingWorld {
         velocity = 0
         currentNitro = 100
         boostNeedsRelease = false
+        stuntJumpUsed = false
+        airborneHeight = 0
+        airborneVelocity = 0
         driftElapsed = 0
         tireTrails.reset()
         car.position = SCNVector3(0, 0, 35)
         car.eulerAngles = SCNVector3Zero
         vehicleVisual.eulerAngles = SCNVector3Zero
+        if let shadow = car.childNode(withName: "ground-contact", recursively: false) {
+            shadow.position.y = 0.115
+            shadow.opacity = 1
+        }
     }
 
     private func simulate(_ dt: Double, session: GameSession) {
@@ -329,6 +339,22 @@ final class DrivingWorld {
         positionZ = dynamics.z
         heading = dynamics.heading
         velocity = max(0, dynamics.speed)
+
+        // The first bridge approach has a small authored launch beat. It is
+        // deliberately time-boxed so the player gets the cinematic jump,
+        // then returns to normal road contact before the next intersection.
+        if !stuntJumpUsed, positionZ < 31, positionZ > -80, velocity > 6.2 {
+            stuntJumpUsed = true
+            airborneVelocity = 6.6
+        }
+        if airborneHeight > 0 || airborneVelocity > 0 {
+            airborneHeight += airborneVelocity * dt
+            airborneVelocity -= 14.0 * dt
+            if airborneHeight <= 0 {
+                airborneHeight = 0
+                airborneVelocity = 0
+            }
+        }
         tireSpray.update(wet: session.weather == .rain, speed: velocity,
                          quality: session.graphicsQuality)
 
@@ -339,11 +365,18 @@ final class DrivingWorld {
             velocity = dynamics.speed
         }
 
-        car.position = SCNVector3(Float(positionX), Float(0.012 + sin(elapsed * 12) * min(velocity, 24) * 0.00035), Float(positionZ))
+        car.position = SCNVector3(Float(positionX), Float(0.012 + airborneHeight), Float(positionZ))
         // Heading belongs to the world-facing root, not the rolling body.
         // Decoupling them prevents apparent sideways turns and tilt.
         car.eulerAngles = SCNVector3(0, Float(-heading), 0)
-        vehicleVisual.eulerAngles = SCNVector3(Float(frame.pitch), 0, Float(frame.roll))
+        vehicleVisual.eulerAngles = SCNVector3(
+            Float(frame.pitch - airborneHeight * 0.08),
+            0,
+            Float(frame.roll + (airborneHeight > 0 ? sin(elapsed * 8) * 0.06 : 0)))
+        if let shadow = car.childNode(withName: "ground-contact", recursively: false) {
+            shadow.position.y = Float(0.115 - airborneHeight)
+            shadow.opacity = CGFloat(max(0.22, 1 - airborneHeight * 0.35))
+        }
 
         for (index, wheel) in wheelNodes.enumerated() {
             // The wheels are physically oriented on the X axis.
@@ -521,12 +554,12 @@ final class DrivingWorld {
         let rightX = cos(heading)
         let rightZ = sin(heading)
         let phase = elapsed * 1.45
-        let lift = 2.12 + sin(phase) * 0.34
-        let side = 4.8 + sin(phase * 0.63) * 0.35
+        let lift = 2.72 + sin(phase) * 0.52
+        let side = 3.8 + sin(phase * 0.63) * 0.35
         stuntRival.position = SCNVector3(
-            Float(positionX + forwardX * 34.0 + rightX * side),
+            Float(positionX + forwardX * 27.0 + rightX * side),
             Float(lift),
-            Float(positionZ + forwardZ * 34.0 + rightZ * side))
+            Float(positionZ + forwardZ * 27.0 + rightZ * side))
         stuntRival.eulerAngles = SCNVector3(
             Float(-0.10 + sin(phase * 1.2) * 0.035),
             Float(-heading),
