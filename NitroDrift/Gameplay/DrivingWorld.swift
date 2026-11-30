@@ -387,14 +387,21 @@ final class DrivingWorld {
         let braking = input.brake || input.analogBrake > 0.1
         for lamp in brakeLights { lamp.emission.intensity = braking ? 3.5 : 1.4 }
 
+        let cinematicJump = airborneHeight > 0.02
         for (index, flame) in nitroFlames.enumerated() {
-            flame.isHidden = !canNitro
-            if canNitro {
-                flame.scale = SCNVector3(1, Float(0.85 + 0.17 * sin(elapsed * 27 + Double(index))), 1)
+            flame.isHidden = !(canNitro || cinematicJump)
+            if canNitro || cinematicJump {
+                let length = cinematicJump && !canNitro ? 1.22 : 0.85
+                flame.scale = SCNVector3(
+                    1,
+                    Float(length + 0.17 * sin(elapsed * 27 + Double(index))),
+                    1)
             }
         }
         if let nitroLight {
-            nitroLight.intensity = canNitro ? (session.graphicsQuality == .ultra ? 780 : 460) : 0
+            nitroLight.intensity = canNitro
+                ? (session.graphicsQuality == .ultra ? 780 : 460)
+                : cinematicJump ? 360 : 0
         }
 
         let slip = abs(frame.slipAngle)
