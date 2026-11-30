@@ -330,7 +330,7 @@ enum CityVisuals {
                     // distance without turning the horizon into a flat wash.
                     context.saveGState()
                     context.translateBy(x: sun.x, y: sun.y)
-                    context.rotate(by: -.18)
+                    context.rotate(by: -0.18)
                     for index in 0..<7 {
                         let width: CGFloat = 8 + CGFloat(index % 2) * 7
                         let length: CGFloat = 230 + CGFloat(index) * 28
@@ -338,7 +338,7 @@ enum CityVisuals {
                         context.fill(CGRect(x: -width / 2,
                                             y: -length - CGFloat(index) * 8,
                                             width: width, height: length))
-                        context.rotate(by: .32)
+                        context.rotate(by: 0.32)
                     }
                     context.restoreGState()
                 }
