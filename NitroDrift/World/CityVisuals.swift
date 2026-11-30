@@ -27,7 +27,7 @@ enum CityVisuals {
     }
 
     static func roadMaterial(horizontal: Bool = false) -> SCNMaterial {
-        let image = texture(size: 256) { context, size in
+        let image = packagedMap("diffuse") ?? texture(size: 256) { context, size in
             UIColor(red: 0.10, green: 0.105, blue: 0.125, alpha: 1).setFill()
             context.fill(CGRect(origin: .zero, size: size))
             var seed: UInt32 = 0x9AE310
@@ -51,7 +51,7 @@ enum CityVisuals {
             context.strokePath()
         }
         let mat = SCNMaterial()
-        mat.diffuse.contents = packagedMap("diffuse") ?? image
+        mat.diffuse.contents = image
         mat.diffuse.wrapS = .repeat
         mat.diffuse.wrapT = .repeat
         // Physical texel scale should not change drastically with road
@@ -75,6 +75,22 @@ enum CityVisuals {
         return mat
     }
 
+    static let droplet: UIImage = {
+        let size = CGSize(width: 96, height: 96)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { render in
+            let colors = [UIColor.white.cgColor, UIColor.white.withAlphaComponent(0.78).cgColor,
+                          UIColor.white.withAlphaComponent(0).cgColor] as CFArray
+            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                            colors: colors, locations: [0, 0.56, 1]) else { return }
+            let center = CGPoint(x: 48, y: 48)
+            render.cgContext.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
+                                                endCenter: center, endRadius: 47, options: [])
+        }
+    }()
+
     private static let shadowImage: UIImage = {
         let size = CGSize(width: 256, height: 512)
         let renderer = UIGraphicsImageRenderer(size: size)
@@ -82,12 +98,12 @@ enum CityVisuals {
             let cg = render.cgContext
             cg.clear(CGRect(origin: .zero, size: size))
             let colors = [
-                UIColor.black.withAlphaComponent(0.54).cgColor,
-                UIColor.black.withAlphaComponent(0.21).cgColor,
+                UIColor.black.withAlphaComponent(0.91).cgColor,
+                UIColor.black.withAlphaComponent(0.55).cgColor,
                 UIColor.black.withAlphaComponent(0).cgColor
             ] as CFArray
             if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                         colors: colors, locations: [0, 0.53, 1]) {
+                                         colors: colors, locations: [0, 0.60, 1]) {
                 cg.saveGState()
                 cg.translateBy(x: size.width * 0.5, y: size.height * 0.5)
                 cg.scaleBy(x: size.width * 0.44, y: size.height * 0.46)
@@ -100,7 +116,64 @@ enum CityVisuals {
         }
     }()
 
-    static func contactShadow() -> UIImage { shadowImage }
+    private static let shadowPlane: SCNPlane = {
+        let material = SCNMaterial()
+        material.diffuse.contents = shadowImage
+        material.lightingModel = .constant
+        material.writesToDepthBuffer = false
+        material.blendMode = .alpha
+        let plane = SCNPlane(width: 3.5, height: 6.0)
+        plane.firstMaterial = material
+        return plane
+    }()
+
+    static func vehicleShadow() -> SCNNode {
+        let node = SCNNode(geometry: shadowPlane)
+        node.name = "ground-contact"
+        // The top of the streamed road is at 0.092 m.
+        node.position.y = 0.115
+        node.eulerAngles.x = -.pi / 2
+        node.castsShadow = false
+        node.renderingOrder = 3
+        node.categoryBitMask = 2
+        return node
+    }
+
+    /// A restrained camera-mounted sun bloom makes the daylight chase view
+    /// read like a bright, high-speed racing shot without another render pass.
+    static func sunFlare() -> SCNNode {
+        let size = CGSize(width: 256, height: 256)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { render in
+            let colors = [UIColor(white: 1, alpha: 0.92).cgColor,
+                          UIColor(red: 1, green: 0.74, blue: 0.38, alpha: 0.24).cgColor,
+                          UIColor.white.withAlphaComponent(0).cgColor] as CFArray
+            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                            colors: colors, locations: [0, 0.24, 1]) else { return }
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+            render.cgContext.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
+                                                endCenter: center, endRadius: size.width * 0.5,
+                                                options: [])
+        }
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = image
+        material.blendMode = .add
+        material.isDoubleSided = true
+        material.writesToDepthBuffer = false
+        material.readsFromDepthBuffer = false
+        let plane = SCNPlane(width: 7.4, height: 7.4)
+        plane.firstMaterial = material
+        let node = SCNNode(geometry: plane)
+        node.name = "daylight-sun-flare"
+        node.position = SCNVector3(8.2, 4.9, -22.0)
+        node.opacity = 0.72
+        node.renderingOrder = 100
+        node.castsShadow = false
+        return node
+    }
 
     // Cached PBR normal maps. Small periodic sine derivatives produce seamless
     // tiled road microdetail without shipping copyrighted texture files.
@@ -158,6 +231,23 @@ enum CityVisuals {
     private static let daylightSky = makeSky(.day)
     private static let midnightSky = makeSky(.night)
 
+    private static let dayCube: [UIImage]? = {
+        let images = ["px","nx","py","ny","pz","nz"].compactMap { face -> UIImage? in
+            guard let url = Bundle.main.url(forResource: "day-sky-" + face, withExtension: "jpg",
+                                            subdirectory: "Assets.scnassets/Environment") else { return nil }
+            return UIImage(contentsOfFile: url.path)
+        }
+        return images.count == 6 ? images : nil
+    }()
+
+    static func background(_ mode: StreetTimeOfDay) -> Any {
+        // The authored daylight grade gives the chase view a clean horizon,
+        // visible sun disc and soft cloud layers. The cube remains available
+        // for callers that need a six-face environment map for lighting.
+        if mode == .day { return daylightSky }
+        return sky(mode)
+    }
+
     static func sky(_ mode: StreetTimeOfDay = .sunset) -> UIImage {
         switch mode {
         case .sunset: return goldenSky
@@ -172,8 +262,8 @@ enum CityVisuals {
             switch mode {
             case .day:
                 skyStops = [
-                    UIColor(red: 0.075, green: 0.28, blue: 0.60, alpha: 1),
-                    UIColor(red: 0.27, green: 0.58, blue: 0.85, alpha: 1),
+                    UIColor(red: 0.28, green: 0.54, blue: 0.79, alpha: 1),
+                    UIColor(red: 0.49, green: 0.74, blue: 0.89, alpha: 1),
                     UIColor(red: 0.75, green: 0.85, blue: 0.94, alpha: 1)
                 ]
             case .sunset:
@@ -224,17 +314,34 @@ enum CityVisuals {
                         context.fillEllipse(in: rect.offsetBy(dx: 28, dy: -7))
                     }
                 }
-                let sunY: CGFloat = mode == .sunset ? size.height * 0.68 : size.height * 0.34
-                let sunColor = UIColor(red: 1, green: 0.88, blue: 0.65, alpha: 1)
-                let sun = CGPoint(x: size.width * 0.73, y: sunY)
-                for radius in stride(from: 85.0, through: 17.0, by: -9) {
-                    sunColor.withAlphaComponent(0.012).setFill()
+                let sunY: CGFloat = mode == .sunset ? size.height * 0.68 : size.height * 0.31
+                let sunColor = UIColor(red: 1, green: 0.90, blue: 0.70, alpha: 1)
+                let sun = CGPoint(x: size.width * 0.76, y: sunY)
+                for radius in stride(from: CGFloat(190), through: CGFloat(20), by: CGFloat(-10)) {
+                    sunColor.withAlphaComponent(0.010 + (190 - radius) / 1900).setFill()
                     context.fillEllipse(in: CGRect(x: sun.x - radius, y: sun.y - radius,
                                                     width: radius * 2, height: radius * 2))
                 }
-                sunColor.withAlphaComponent(mode == .sunset ? 0.62 : 0.36).setFill()
-                context.fillEllipse(in: CGRect(x: sun.x - 9, y: sun.y - 9,
-                                                width: 18, height: 18))
+                sunColor.withAlphaComponent(mode == .sunset ? 0.78 : 0.56).setFill()
+                context.fillEllipse(in: CGRect(x: sun.x - 15, y: sun.y - 15,
+                                                width: 30, height: 30))
+                if mode == .day {
+                    // Very soft radial rays keep the sky photographic at a
+                    // distance without turning the horizon into a flat wash.
+                    context.saveGState()
+                    context.translateBy(x: sun.x, y: sun.y)
+                    context.rotate(by: -0.18)
+                    for index in 0..<7 {
+                        let width: CGFloat = 8 + CGFloat(index % 2) * 7
+                        let length: CGFloat = 230 + CGFloat(index) * 28
+                        sunColor.withAlphaComponent(0.014).setFill()
+                        context.fill(CGRect(x: -width / 2,
+                                            y: -length - CGFloat(index) * 8,
+                                            width: width, height: length))
+                        context.rotate(by: 0.32)
+                    }
+                    context.restoreGState()
+                }
             }
         }
     }
