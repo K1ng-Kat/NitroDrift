@@ -74,11 +74,15 @@ struct NitroButton: View {
 
 /// Consistent pressed feedback for all menu, garage and navigation buttons.
 struct NitroPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.isEnabled) private var isEnabled
+
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.982 : 1)
-            .brightness(configuration.isPressed ? 0.045 : 0)
-            .animation(.easeOut(duration: 0.075), value: configuration.isPressed)
+        let pressed = isEnabled && configuration.isPressed
+        return configuration.label
+            .scaleEffect(pressed && !reduceMotion ? 0.975 : 1)
+            .brightness(pressed ? 0.045 : 0)
+            .animation(reduceMotion ? nil : (pressed ? .easeOut(duration: 0.07) : .spring(response: 0.20, dampingFraction: 1)), value: pressed)
     }
 }
 
