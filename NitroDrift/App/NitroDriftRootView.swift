@@ -2,6 +2,7 @@ import SwiftUI
 
 struct NitroDriftRootView: View {
     @EnvironmentObject private var session: GameSession
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var online = OnlineRacing.shared
 
     var body: some View {
@@ -23,15 +24,15 @@ struct NitroDriftRootView: View {
 
                 switch session.phase {
                 case .menu:
-                    menu
+                    menu.transition(.opacity)
                 case .garage:
-                    garage
+                    garage.transition(.opacity)
                 case .settings:
-                    settings
+                    settings.transition(.opacity)
                 case .events:
-                    events
+                    events.transition(.opacity)
                 case .leaderboard:
-                    leaderboard
+                    leaderboard.transition(.opacity)
                 case .driving:
                     DrivingHUD(session: session)
                 }
@@ -47,6 +48,13 @@ struct NitroDriftRootView: View {
                                          title: "OPPONENT LEFT", reward: 0)
                 }
             }
+        }
+    }
+
+    // Only non-driving menu navigation animates; racing input and HUD remain immediate.
+    private func setMenuPhase(_ phase: GamePhase) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+            session.phase = phase
         }
     }
 
@@ -71,17 +79,17 @@ struct NitroDriftRootView: View {
                     session.start(.freeRide)
                 }
                 NitroButton(title: "Race events", symbol: "flag.checkered") {
-                    session.phase = .events
+                    setMenuPhase(.events)
                 }
                 NitroButton(title: "My garage", symbol: "car.side.fill") {
-                    session.phase = .garage
+                    setMenuPhase(.garage)
                 }
                 NitroButton(title: "Online / rankings", symbol: "network") {
-                    session.phase = .leaderboard
+                    setMenuPhase(.leaderboard)
                     online.authenticate()
                 }
                 NitroButton(title: "Settings", symbol: "gearshape.fill") {
-                    session.phase = .settings
+                    setMenuPhase(.settings)
                 }
             }
             }
@@ -324,7 +332,7 @@ struct NitroDriftRootView: View {
     private func header(_ title: String) -> some View {
         HStack(spacing: 12) {
             Button {
-                session.phase = .menu
+                setMenuPhase(.menu)
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 15, weight: .black))
