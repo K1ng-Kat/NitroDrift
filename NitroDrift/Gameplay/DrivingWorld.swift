@@ -6,10 +6,38 @@ import SceneKit
 /// All art is generated in code, so the first build needs no external assets.
 final class DrivingWorld {
     let scene = SCNScene()
+    #if DEBUG
+    var holdingCaptureFrame = false
+    func bridgeApproachObstructions() -> [String] {
+        var obstacles = Set<String>()
+        for root in scene.rootNode.childNodes {
+            // All terrain is static. AI cars and the driver can move through the test line.
+            guard root.name != "player-car", root.name != "traffic-vehicle" else { continue }
+            for x: Float in [-2, 2] {
+                let start = root.convertPosition(SCNVector3(x,1.55,22), from: scene.rootNode)
+                let end = root.convertPosition(SCNVector3(x,1.55,-110), from: scene.rootNode)
+                let options: [String:Any] = [SCNHitTestOption.backFaceCulling.rawValue: false,
+                                             SCNHitTestOption.ignoreHiddenNodes.rawValue: true]
+                if let hit = root.hitTestWithSegment(from: start, to: end, options: options).first {
+                    obstacles.insert((root.name ?? "world") + "/" + (hit.node.name ?? "mesh"))
+                }
+            }
+        }
+        return obstacles.sorted()
+    }
+    private(set) var capturedDrivingTime = 0.0
+    #endif
+    var activeWheelPivots: Int { wheelNodes.count }
+    var authoredBlocksLoaded: Bool { usingAuthoredCity }
+    var residentRoads: Int { roadSurfaces.activeCount }
+    var hasStreamableRoads: Bool { roadSurfaces.available }
+    private lazy var roadSurfaces = RoadSurfaceStream(scene: scene)
     private lazy var streets = StreetSystems(scene: scene)
     private lazy var tireTrails = TireTrails(scene: scene)
     private let tireSpray = TireSpray()
     private lazy var weatherFX = StreetWeather(scene: scene)
+    var rendersWaterMask = false
+    private var displayedMask = false
     private var displayedWeather: StreetWeatherMode = .dry
     private var asphaltMaterials: [SCNMaterial] = []
 
@@ -18,9 +46,12 @@ final class DrivingWorld {
     private let camera = SCNNode()
     private var paintMaterial = SCNMaterial()
     private var nitroFlames: [SCNNode] = []
+    private var bodyMaterials: [SCNMaterial] = []
     private var brakeLights: [SCNMaterial] = []
     private var wheelNodes: [SCNNode] = []
     private let rivalGhost = SCNNode()
+    private let stuntRival = SCNNode()
+    private var stuntRivalFlames: [SCNNode] = []
 
     private var dynamics = CarDynamics()
     private var positionX = 0.0
@@ -28,6 +59,10 @@ final class DrivingWorld {
     private var heading = 0.0
     private var velocity = 0.0
     private var currentNitro = 100.0
+    private var boostNeedsRelease = false
+    private var stuntJumpUsed = false
+    private var airborneHeight = 0.0
+    private var airborneVelocity = 0.0
     private var elapsed = 0.0
     private var hudElapsed = 0.0
     private var driftElapsed = 0.0
@@ -36,25 +71,28 @@ final class DrivingWorld {
     private var displayedPaint: CarPaint = .electricBlue
     private var displayedStyle: CarStyle = .street
     private var cameraLookTarget = SCNVector3(0, 1.1, 28)
+    private var cameraAnchor: SCNVector3?
     private var impactShake = 0.0
     private var currentQuality: GraphicsQuality?
     private var directionalLight: SCNLight?
+    private let streetLampLights = SCNNode()
+    private lazy var lampMesh = makeStreetLampMesh()
     private var ambientLight: SCNLight?
+    private var nitroLight: SCNLight?
+    private var sunFlareNode: SCNNode?
     private var displayedTimeOfDay: StreetTimeOfDay?
     private var usingAuthoredCity = false
     private let cinematicDetails = SCNNode()
     private var cinematicFixtures: [SCNNode] = []
-    private let distantCity = SCNNode()
 
     init() {
+        scene.rootNode.addChildNode(streetLampLights)
         createEnvironment()
         cinematicDetails.name = "cinematic-streetscape"
         scene.rootNode.addChildNode(cinematicDetails)
         buildCinematicDetails()
-        distantCity.name = "distant-skyline"
-        scene.rootNode.addChildNode(distantCity)
-        buildDistantSkyline()
         createCar()
+        createStuntRival()
         createCamera()
         makeGhost()
         _ = streets
@@ -67,12 +105,13 @@ final class DrivingWorld {
         let delta = min(1.0 / 20.0, max(0.0, dt))
         elapsed += delta
 
-        if currentQuality != session.graphicsQuality || displayedWeather != session.weather {
+        if currentQuality != session.graphicsQuality || displayedWeather != session.weather || displayedMask != rendersWaterMask {
+            displayedMask = rendersWaterMask
             currentQuality = session.graphicsQuality
             displayedWeather = session.weather
             configureGraphics(session.graphicsQuality)
             let wet = session.weather == .rain
-            weatherFX.configure(wet: wet, quality: session.graphicsQuality)
+            weatherFX.configure(wet: wet, quality: session.graphicsQuality, mask: rendersWaterMask)
             for asphalt in asphaltMaterials {
                 asphalt.roughness.contents = wet ? 0.18 : CityVisuals.roadRoughness()
             }
@@ -84,11 +123,12 @@ final class DrivingWorld {
             }
             for asphalt in asphaltMaterials { asphalt.normal.intensity = wet ? 0.44 : 0.45 }
             scene.fogStartDistance = wet ? 100 : 150
-            scene.fogEndDistance = wet ? 330 : 440
+            scene.fogEndDistance = wet ? 390 : 780
         }
         if displayedTimeOfDay != session.timeOfDay {
             configureTimeOfDay(session.timeOfDay)
         }
+        roadSurfaces.update(x: positionX, z: positionZ, quality: session.graphicsQuality, raining: session.weather == .rain)
         weatherFX.update(x: positionX, z: positionZ)
 
         if lastResetToken != session.resetToken {
@@ -105,6 +145,7 @@ final class DrivingWorld {
         if displayedPaint != session.paint {
             displayedPaint = session.paint
             paintMaterial.diffuse.contents = session.paint.color
+            VehicleAssetLoader.repaint(bodyMaterials, style: displayedStyle, finish: session.paint)
         }
 
         if displayedStyle != session.carStyle {
@@ -112,10 +153,18 @@ final class DrivingWorld {
             installCarGeometry(style: session.carStyle)
         }
 
+        #if DEBUG
+        if holdingCaptureFrame { updateCamera(delta, session: session); return }
+        #endif
         if session.phase == .driving && !session.isPaused {
+            #if DEBUG
+            capturedDrivingTime += delta
+            #endif
             simulate(delta, session: session)
         } else {
+            if session.isBoosting { session.isBoosting = false }
             nitroFlames.forEach { $0.isHidden = true }
+            nitroLight?.intensity = 0
             tireSpray.update(wet: false, speed: 0, quality: session.graphicsQuality)
         }
 
@@ -127,30 +176,40 @@ final class DrivingWorld {
         } else {
             rivalGhost.isHidden = true
         }
+        updateStuntRival(session: session)
         updateCamera(delta, session: session)
     }
 
     private func configureTimeOfDay(_ mode: StreetTimeOfDay) {
         displayedTimeOfDay = mode
+        streetLampLights.isHidden = mode == .day
+        AuthoredCity.setLighting(mode)
         let sky = CityVisuals.sky(mode)
-        scene.background.contents = sky
-        scene.lightingEnvironment.contents = mode == .night
-            ? (CityVisuals.urbanLightingProbe() ?? sky) : sky
+        scene.background.contents = CityVisuals.background(mode)
+        sunFlareNode?.isHidden = mode != .day
+        if mode == .night {
+            scene.lightingEnvironment.contents = CityVisuals.urbanLightingProbe() ?? sky
+        } else if let probe = Bundle.main.url(forResource: mode == .day ? "plaza-day" : "overpass-sunset",
+                                               withExtension: "hdr", subdirectory: "Assets.scnassets/Environment") {
+            scene.lightingEnvironment.contents = probe
+        } else {
+            scene.lightingEnvironment.contents = sky
+        }
         switch mode {
         case .day:
-            ambientLight?.intensity = 1050
-            ambientLight?.color = UIColor(red: 0.77, green: 0.87, blue: 1, alpha: 1)
-            directionalLight?.intensity = 2650
-            directionalLight?.color = UIColor(red: 1, green: 0.94, blue: 0.82, alpha: 1)
-            scene.lightingEnvironment.intensity = 1.9
-            scene.fogColor = UIColor(red: 0.54, green: 0.68, blue: 0.78, alpha: 1)
-            camera.camera?.exposureOffset = -0.12
+            ambientLight?.intensity = 340
+            ambientLight?.color = UIColor(red: 0.70, green: 0.84, blue: 1, alpha: 1)
+            directionalLight?.intensity = 1480
+            directionalLight?.color = UIColor(red: 1, green: 0.92, blue: 0.78, alpha: 1)
+            scene.lightingEnvironment.intensity = 1.06
+            scene.fogColor = UIColor(red: 0.49, green: 0.65, blue: 0.77, alpha: 1)
+            camera.camera?.exposureOffset = -0.46
         case .sunset:
             ambientLight?.intensity = 720
             ambientLight?.color = UIColor(red: 0.81, green: 0.70, blue: 0.78, alpha: 1)
             directionalLight?.intensity = 2380
             directionalLight?.color = UIColor(red: 1, green: 0.69, blue: 0.43, alpha: 1)
-            scene.lightingEnvironment.intensity = 1.8
+            scene.lightingEnvironment.intensity = 0.90
             scene.fogColor = UIColor(red: 0.38, green: 0.31, blue: 0.35, alpha: 1)
             camera.camera?.exposureOffset = 0.0
         case .night:
@@ -164,7 +223,9 @@ final class DrivingWorld {
         }
         // Windows are no longer fully lit at noon; night façades become alive.
         let emission: CGFloat = mode == .day ? 0.08 : mode == .sunset ? 0.22 : 0.55
-        for style in CityArchitecture.presets { style.walls.emission.intensity = emission }
+        if !usingAuthoredCity {
+            for style in CityArchitecture.presets { style.walls.emission.intensity = emission }
+        }
     }
 
     private func configureGraphics(_ quality: GraphicsQuality) {
@@ -172,9 +233,10 @@ final class DrivingWorld {
         let cinematic = quality != .balanced
         let ultra = quality == .ultra
         camera.camera?.wantsHDR = cinematic
-        camera.camera?.bloomIntensity = ultra ? 0.34 : cinematic ? 0.24 : 0
+        camera.camera?.bloomIntensity = ultra ? 0.26 : cinematic ? 0.16 : 0
+        camera.camera?.motionBlurIntensity = UIAccessibility.isReduceMotionEnabled ? 0 : ultra ? 0.16 : cinematic ? 0.08 : 0
         camera.camera?.vignettingIntensity = cinematic ? 0.26 : 0
-        camera.camera?.screenSpaceAmbientOcclusionIntensity = ultra ? 0.47 : cinematic ? 0.32 : 0
+        camera.camera?.screenSpaceAmbientOcclusionIntensity = ultra ? 0.58 : cinematic ? 0.40 : 0
         directionalLight?.castsShadow = cinematic
         directionalLight?.shadowSampleCount = ultra ? 8 : cinematic ? 4 : 1
         directionalLight?.shadowMapSize = ultra
@@ -186,22 +248,30 @@ final class DrivingWorld {
         directionalLight?.orthographicScale = 120
         directionalLight?.zFar = 260
         cinematicDetails.isHidden = quality == .balanced
-        distantCity.isHidden = quality == .balanced
         for fixture in cinematicFixtures { fixture.isHidden = !ultra }
     }
 
     private func resetCar() {
+        cameraAnchor = nil
         dynamics.reset()
         positionX = dynamics.x
         positionZ = dynamics.z
         heading = dynamics.heading
         velocity = 0
         currentNitro = 100
+        boostNeedsRelease = false
+        stuntJumpUsed = false
+        airborneHeight = 0
+        airborneVelocity = 0
         driftElapsed = 0
         tireTrails.reset()
         car.position = SCNVector3(0, 0, 35)
         car.eulerAngles = SCNVector3Zero
         vehicleVisual.eulerAngles = SCNVector3Zero
+        if let shadow = car.childNode(withName: "ground-contact", recursively: false) {
+            shadow.position.y = 0.115
+            shadow.opacity = 1
+        }
     }
 
     private func simulate(_ dt: Double, session: GameSession) {
@@ -212,7 +282,17 @@ final class DrivingWorld {
            !input.handbrake && !input.gamepadHandbrake {
             input.gas = true
         }
-        let canNitro = (input.nitro || input.gamepadNitro) && (input.gas || input.analogThrottle > 0.15) && currentNitro > 0.4 && velocity > 2
+        session.input.boostPulse = max(0, input.boostPulse - dt)
+        if input.brake || input.analogBrake > 0.1 { session.input.boostPulse = 0 }
+        let wantsBoost = input.nitro || input.gamepadNitro || session.input.boostPulse > 0
+        if !wantsBoost { boostNeedsRelease = false }
+        if wantsBoost && currentNitro <= 0.4 { boostNeedsRelease = true }
+        let canNitro = wantsBoost && !boostNeedsRelease && !input.brake && input.analogBrake < 0.1
+            && (input.gas || input.analogThrottle > 0.15) && currentNitro > 0.4 && velocity > 2
+        if canNitro != session.isBoosting {
+            session.isBoosting = canNitro
+            if canNitro { session.feedback(.light) }
+        }
         let meterDrain = max(12, 23 - Double(session.nitroLevel) * 1.8)
         currentNitro = min(100, max(0, currentNitro + (canNitro ? -meterDrain : 6.5) * dt))
 
@@ -234,8 +314,7 @@ final class DrivingWorld {
         }
         let roadX = abs(dynamics.x - (dynamics.x / 150.0).rounded() * 150.0)
         let roadZ = abs(dynamics.z - (dynamics.z / 150.0).rounded() * 150.0)
-        let withinMap = abs(dynamics.x) < 497 && abs(dynamics.z) < 497
-        if !withinMap || (roadX > 10.9 && roadZ > 10.9) {
+        if roadX > 10.9 && roadZ > 10.9 {
             // Soft collision with the curb/building perimeter. Keep heading
             // intact but do not teleport or propel through solid blocks.
             dynamics.x = previousX
@@ -244,10 +323,38 @@ final class DrivingWorld {
             session.damage = min(100, session.damage + 0.08)
         }
 
+        // Opposite portals have identical geometry at the seam, 37 m inside each tunnel.
+        let seam = dynamics.crossCitySeam()
+        if seam.x != 0 || seam.z != 0 {
+            let dx = Float(seam.x), dz = Float(seam.z)
+            camera.position.x += dx
+            camera.position.z += dz
+            cameraLookTarget.x += dx
+            cameraLookTarget.z += dz
+            cameraAnchor?.x += dx
+            cameraAnchor?.z += dz
+        }
+
         positionX = dynamics.x
         positionZ = dynamics.z
         heading = dynamics.heading
         velocity = max(0, dynamics.speed)
+
+        // The first bridge approach has a small authored launch beat. It is
+        // deliberately time-boxed so the player gets the cinematic jump,
+        // then returns to normal road contact before the next intersection.
+        if !stuntJumpUsed, positionZ < 31, positionZ > -80, velocity > 6.2 {
+            stuntJumpUsed = true
+            airborneVelocity = 6.6
+        }
+        if airborneHeight > 0 || airborneVelocity > 0 {
+            airborneHeight += airborneVelocity * dt
+            airborneVelocity -= 14.0 * dt
+            if airborneHeight <= 0 {
+                airborneHeight = 0
+                airborneVelocity = 0
+            }
+        }
         tireSpray.update(wet: session.weather == .rain, speed: velocity,
                          quality: session.graphicsQuality)
 
@@ -258,26 +365,43 @@ final class DrivingWorld {
             velocity = dynamics.speed
         }
 
-        car.position = SCNVector3(Float(positionX), Float(0.012 + sin(elapsed * 12) * min(velocity, 24) * 0.00035), Float(positionZ))
+        car.position = SCNVector3(Float(positionX), Float(0.012 + airborneHeight), Float(positionZ))
         // Heading belongs to the world-facing root, not the rolling body.
         // Decoupling them prevents apparent sideways turns and tilt.
         car.eulerAngles = SCNVector3(0, Float(-heading), 0)
-        vehicleVisual.eulerAngles = SCNVector3(Float(frame.pitch), 0, Float(frame.roll))
+        vehicleVisual.eulerAngles = SCNVector3(
+            Float(frame.pitch - airborneHeight * 0.08),
+            0,
+            Float(frame.roll + (airborneHeight > 0 ? sin(elapsed * 8) * 0.06 : 0)))
+        if let shadow = car.childNode(withName: "ground-contact", recursively: false) {
+            shadow.position.y = Float(0.115 - airborneHeight)
+            shadow.opacity = CGFloat(max(0.22, 1 - airborneHeight * 0.35))
+        }
 
         for (index, wheel) in wheelNodes.enumerated() {
             // The wheels are physically oriented on the X axis.
-            wheel.childNode(withName: "roll", recursively: false)?.eulerAngles.x += Float(velocity * dt / 0.49)
+            wheel.childNode(withName: "roll", recursively: false)?.eulerAngles.x -= Float(velocity * dt / (bodyMaterials.isEmpty ? 0.49 : 0.35))
             if index < 2 { wheel.eulerAngles.y = Float(frame.steering * 0.90) }
         }
 
         let braking = input.brake || input.analogBrake > 0.1
         for lamp in brakeLights { lamp.emission.intensity = braking ? 3.5 : 1.4 }
 
+        let cinematicJump = airborneHeight > 0.02
         for (index, flame) in nitroFlames.enumerated() {
-            flame.isHidden = !canNitro
-            if canNitro {
-                flame.scale = SCNVector3(1, Float(0.85 + 0.17 * sin(elapsed * 27 + Double(index))), 1)
+            flame.isHidden = !(canNitro || cinematicJump)
+            if canNitro || cinematicJump {
+                let length = cinematicJump && !canNitro ? 1.22 : 0.85
+                flame.scale = SCNVector3(
+                    1,
+                    Float(length + 0.17 * sin(elapsed * 27 + Double(index))),
+                    1)
             }
+        }
+        if let nitroLight {
+            nitroLight.intensity = canNitro
+                ? (session.graphicsQuality == .ultra ? 780 : 460)
+                : cinematicJump ? 220 : 0
         }
 
         let slip = abs(frame.slipAngle)
@@ -347,14 +471,17 @@ final class DrivingWorld {
                 targetX += forwardX * 9
                 targetZ += forwardZ * 9
             default: // chase
-                let trailingDistance = 6.5 + min(2.7, velocity * 0.045)
+                // Close, centered chase framing keeps the car visually present
+                // like a premium mobile racer instead of leaving it tiny at
+                // the bottom of a wide procedural map.
+                let trailingDistance = 6.65 + min(0.60, velocity * 0.012)
                 desiredX = positionX - forwardX * trailingDistance
-                desiredY = 2.45 + min(0.72, velocity * 0.014)
+                desiredY = 2.46 + min(0.28, velocity * 0.006)
                 desiredZ = positionZ - forwardZ * trailingDistance
-                targetX += forwardX * 10
-                targetY = 1.25
-                targetZ += forwardZ * 10
-                let anticipate = max(-2.5, min(2.5, dynamics.yawRate * 2.2))
+                targetX += forwardX * 16.5
+                targetY = 1.28
+                targetZ += forwardZ * 16.5
+                let anticipate = max(-2.8, min(2.8, dynamics.yawRate * 2.2))
                 targetX += cos(heading) * anticipate
                 targetZ += sin(heading) * anticipate
             }
@@ -372,25 +499,83 @@ final class DrivingWorld {
         }
 
         // Narrow enough for readable corners, wider with speed for depth cues.
-        let desiredFOV = session.phase == .driving ? 61.0 + min(10.0, velocity * 0.20) : 57.0
+        let boosting = session.isBoosting && !UIAccessibility.isReduceMotionEnabled
+        let boostFOV = boosting && velocity > 2 ? 6.0 : 0.0
+        let desiredFOV = session.phase == .driving
+            ? 57.0 + min(7.0, velocity * 0.14) + boostFOV : 58.0
         let oldFOV = Double(camera.camera?.fieldOfView ?? 68.0)
         camera.camera?.fieldOfView = CGFloat(oldFOV + (desiredFOV - oldFOV) * min(1, dt * 3.4))
 
         impactShake *= exp(-dt * 10.0)
         if session.phase == .driving {
             desiredY += sin(elapsed * 47) * impactShake * 0.17
+            if boosting {
+                desiredY += sin(elapsed * 42) * 0.018
+            }
         }
-        let targetLerp = Float(1 - exp(-dt * 4.2))
+        let anchor = SCNVector3(Float(positionX), 0, Float(positionZ))
+        if session.phase == .driving {
+            if let previous = cameraAnchor {
+                // Smooth yaw and suspension in car space. Following world-space
+                // translation with a spring makes the car shrink at race speed.
+                let dx = anchor.x - previous.x, dz = anchor.z - previous.z
+                camera.position.x += dx
+                camera.position.z += dz
+                cameraLookTarget.x += dx
+                cameraLookTarget.z += dz
+            } else {
+                camera.position = SCNVector3(Float(desiredX), Float(desiredY), Float(desiredZ))
+                cameraLookTarget = SCNVector3(Float(targetX), Float(targetY), Float(targetZ))
+            }
+            cameraAnchor = anchor
+        } else {
+            cameraAnchor = nil
+        }
+        let targetLerp = Float(1 - exp(-dt * 7))
         cameraLookTarget.x += (Float(targetX) - cameraLookTarget.x) * targetLerp
         cameraLookTarget.y += (Float(targetY) - cameraLookTarget.y) * targetLerp
         cameraLookTarget.z += (Float(targetZ) - cameraLookTarget.z) * targetLerp
-        let lerp = Float(min(1, dt * 5))
+        let lerp = Float(1 - exp(-dt * 8.5))
         camera.position = SCNVector3(
             camera.position.x + (Float(desiredX) - camera.position.x) * lerp,
             camera.position.y + (Float(desiredY) - camera.position.y) * lerp,
             camera.position.z + (Float(desiredZ) - camera.position.z) * lerp
         )
         camera.look(at: cameraLookTarget)
+        if session.phase == .driving && session.cameraMode == 0 {
+            let roll = max(-0.032, min(0.032, dynamics.yawRate * 0.035))
+            camera.eulerAngles.z = Float(roll)
+        } else {
+            camera.eulerAngles.z = 0
+        }
+    }
+
+    private func updateStuntRival(session: GameSession) {
+        guard session.phase == .driving, currentQuality != .balanced else {
+            stuntRival.isHidden = true
+            return
+        }
+        stuntRival.isHidden = false
+        let forwardX = sin(heading)
+        let forwardZ = -cos(heading)
+        let rightX = cos(heading)
+        let rightZ = sin(heading)
+        let phase = elapsed * 1.45
+        let lift = 2.72 + sin(phase) * 0.52
+        let side = 3.8 + sin(phase * 0.63) * 0.35
+        stuntRival.position = SCNVector3(
+            Float(positionX + forwardX * 27.0 + rightX * side),
+            Float(lift),
+            Float(positionZ + forwardZ * 27.0 + rightZ * side))
+        stuntRival.eulerAngles = SCNVector3(
+            Float(-0.10 + sin(phase * 1.2) * 0.035),
+            Float(-heading),
+            Float(0.12 + sin(phase) * 0.08))
+        for (index, flame) in stuntRivalFlames.enumerated() {
+            flame.isHidden = false
+            let pulse = 0.82 + 0.18 * sin(phase * 9 + Double(index))
+            flame.scale = SCNVector3(Float(pulse), Float(pulse), Float(pulse))
+        }
     }
 
     private func createEnvironment() {
@@ -399,25 +584,25 @@ final class DrivingWorld {
         let skyTexture = CityVisuals.sky(.sunset)
         scene.background.contents = skyTexture
         scene.lightingEnvironment.contents = skyTexture
-        scene.lightingEnvironment.intensity = 1.4
-        scene.fogColor = UIColor(red: 0.02, green: 0.03, blue: 0.065, alpha: 1)
-        scene.fogStartDistance = 150
-        scene.fogEndDistance = 440
+        scene.lightingEnvironment.intensity = 1.18
+        scene.fogColor = UIColor(red: 0.34, green: 0.48, blue: 0.60, alpha: 1)
+        scene.fogStartDistance = 185
+        scene.fogEndDistance = 860
 
         let ambient = SCNLight()
         ambient.type = .ambient
-        ambient.intensity = 480
+        ambient.intensity = 390
         ambientLight = ambient
-        ambient.color = UIColor(red: 0.53, green: 0.65, blue: 1, alpha: 1)
+        ambient.color = UIColor(red: 0.62, green: 0.76, blue: 1, alpha: 1)
         let ambientNode = SCNNode()
         ambientNode.light = ambient
         scene.rootNode.addChildNode(ambientNode)
 
         let moon = SCNLight()
         moon.type = .directional
-        moon.intensity = 1070
+        moon.intensity = 1180
         directionalLight = moon
-        moon.color = UIColor(red: 0.70, green: 0.79, blue: 0.98, alpha: 1)
+        moon.color = UIColor(red: 0.75, green: 0.84, blue: 1, alpha: 1)
         let moonNode = SCNNode()
         moonNode.light = moon
         moonNode.eulerAngles = SCNVector3(-0.95, -0.5, -0.3)
@@ -435,7 +620,8 @@ final class DrivingWorld {
         let asphaltNS = CityVisuals.roadMaterial()
         let asphaltEW = CityVisuals.roadMaterial(horizontal: true)
         asphaltMaterials = [asphaltNS, asphaltEW]
-        let roadLines = material(UIColor(red: 0.72, green: 0.66, blue: 0.45, alpha: 1), roughness: 0.64)
+        let roadLines = material(UIColor(red: 0.94, green: 0.95, blue: 0.91, alpha: 1), roughness: 0.64)
+        let centerLines = material(UIColor(red: 0.98, green: 0.73, blue: 0.18, alpha: 1), roughness: 0.58)
 
         for coordinate in stride(from: -450, through: 450, by: 150) {
             addBox(width: 24, height: 0.08, length: 1040,
@@ -443,51 +629,33 @@ final class DrivingWorld {
             addBox(width: 1040, height: 0.08, length: 24,
                    at: SCNVector3(0, 0.03, Float(coordinate)), material: asphaltEW)
 
-            for marker in stride(from: -495, through: 495, by: 15) {
-                // Avoid drawing lines directly through road intersections.
-                if abs(Double(marker) - (Double(marker) / 150).rounded() * 150) < 17 { continue }
-                addBox(width: 0.20, height: 0.012, length: 6.0,
-                       at: SCNVector3(Float(coordinate), 0.077, Float(marker)), material: roadLines)
-                addBox(width: 6.0, height: 0.012, length: 0.20,
-                       at: SCNVector3(Float(marker), 0.078, Float(coordinate)), material: roadLines)
-            }
         }
+        buildUnderpasses()
+        RoadMarkings.install(in: scene, white: roadLines, yellow: centerLines)
 
         // Raised sidewalks along blocks, leaving intersections open.
         let concrete = material(UIColor(red: 0.15, green: 0.16, blue: 0.19, alpha: 1), roughness: 0.89)
         let curb = material(UIColor(red: 0.32, green: 0.34, blue: 0.38, alpha: 1), roughness: 0.77)
         for road in stride(from: -450, through: 450, by: 150) {
+            let group = SCNNode()
             for segment in stride(from: -375, through: 375, by: 150) {
                 for side in [-1.0, 1.0] {
                     let edge = Double(road) + side * 13.25
                     addBox(width: 2.0, height: 0.21, length: 125,
                            at: SCNVector3(Float(edge), 0.065, Float(segment)),
-                           material: concrete)
+                           material: concrete, parent: group)
                     addBox(width: 0.19, height: 0.30, length: 125,
                            at: SCNVector3(Float(Double(road) + side * 12.05), 0.09, Float(segment)),
-                           material: curb)
+                           material: curb, parent: group)
                     addBox(width: 125, height: 0.21, length: 2.0,
                            at: SCNVector3(Float(segment), 0.066, Float(edge)),
-                           material: concrete)
+                           material: concrete, parent: group)
                     addBox(width: 125, height: 0.30, length: 0.19,
                            at: SCNVector3(Float(segment), 0.09, Float(Double(road) + side * 12.05)),
-                           material: curb)
+                           material: curb, parent: group)
                 }
             }
-        }
-
-        let crossing = material(UIColor(red: 0.67, green: 0.70, blue: 0.73, alpha: 1), roughness: 0.78)
-        for x in [-150, 0, 150] {
-            for z in [-150, 0, 150] {
-                for stripe in -4...4 {
-                    addBox(width: 1.3, height: 0.008, length: 3.2,
-                           at: SCNVector3(Float(x) + Float(stripe) * 2.0, 0.085, Float(z) + 17.5),
-                           material: crossing)
-                    addBox(width: 3.2, height: 0.008, length: 1.3,
-                           at: SCNVector3(Float(x) + 17.5, 0.087, Float(z) + Float(stripe) * 2.0),
-                           material: crossing)
-                }
-            }
+            scene.rootNode.addChildNode(group.flattenedClone())
         }
 
         var seed: UInt64 = 0xDA71F7
@@ -514,13 +682,13 @@ final class DrivingWorld {
                         let depth = Double(29 + random(12))
                         let height = Double(22 + random(66))
                         let style = random(6)
+                        if usingAuthoredCity { continue }
                         let building = CityArchitecture.building(
                             width: CGFloat(width), height: CGFloat(height),
                             depth: CGFloat(depth), index: style)
                         building.position = SCNVector3(Float(x), Float(height / 2), Float(z))
-                        if !usingAuthoredCity { scene.rootNode.addChildNode(building) }
+                        scene.rootNode.addChildNode(building)
 
-                        if usingAuthoredCity { continue }
                         // Ground-floor glass frontage, with believable
                         // night-lit interiors instead of vertical neon tubes.
                         let entranceSide = (x > 0 ? -1.0 : 1.0)
@@ -589,6 +757,7 @@ final class DrivingWorld {
                 addStreetLight(x: Double(x) - 14.5, z: Double(z) - 14.5)
             }
         }
+
     }
 
     private func addDistrictSign(_ title: String, x: Float, y: Float, z: Float, color: UIColor) {
@@ -602,46 +771,54 @@ final class DrivingWorld {
         scene.rootNode.addChildNode(sign)
     }
 
-    private func addStreetLight(x: Double, z: Double) {
+    private func makeStreetLampMesh() -> SCNNode {
+        let group = SCNNode()
         let steel = material(UIColor(red: 0.25, green: 0.27, blue: 0.28, alpha: 1), roughness: 0.38)
         steel.metalness.contents = 0.75
         let steelFrame = SCNNode(geometry: SCNCylinder(radius: 0.11, height: 7.6))
         steelFrame.geometry?.firstMaterial = steel
-        steelFrame.position = SCNVector3(Float(x), 3.8, Float(z))
-        scene.rootNode.addChildNode(steelFrame)
+        steelFrame.position = SCNVector3(0, 3.8, 0)
+        group.addChildNode(steelFrame)
 
         // Road-facing arm and downlight give a recognizable lamp silhouette.
         let arm = SCNNode(geometry: SCNBox(width: 0.16, height: 0.11,
                                            length: 2.6, chamferRadius: 0.035))
         arm.geometry?.firstMaterial = steel
-        arm.position = SCNVector3(Float(x), 7.52, Float(z - 1.20))
-        scene.rootNode.addChildNode(arm)
+        arm.position = SCNVector3(0, 7.52, -1.20)
+        group.addChildNode(arm)
 
         let housing = SCNNode(geometry: SCNBox(width: 0.66, height: 0.20,
                                                length: 0.90, chamferRadius: 0.09))
         housing.geometry?.firstMaterial = steel
-        housing.position = SCNVector3(Float(x), 7.42, Float(z - 2.52))
-        scene.rootNode.addChildNode(housing)
+        housing.position = SCNVector3(0, 7.42, -2.52)
+        group.addChildNode(housing)
 
         let diffuser = SCNNode(geometry: SCNBox(width: 0.56, height: 0.036,
                                                 length: 0.72, chamferRadius: 0.025))
         diffuser.geometry?.firstMaterial = glowMaterial(
             UIColor(red: 1.0, green: 0.84, blue: 0.60, alpha: 1), intensity: 1.65)
-        diffuser.position = SCNVector3(Float(x), 7.29, Float(z - 2.52))
-        scene.rootNode.addChildNode(diffuser)
+        diffuser.position = SCNVector3(0, 7.29, -2.52)
+        group.addChildNode(diffuser)
 
-        // Shadowless road-light pools only near the starting neighborhood.
-        // The other streetlights have emissive diffusers but no GPU light.
-        if abs(x) < 200 && abs(z) < 200 {
-            let lamp = SCNLight()
-            lamp.type = .omni
-            lamp.intensity = 530
-            lamp.castsShadow = false
-            lamp.attenuationStartDistance = 2
-            lamp.attenuationEndDistance = 18
-            lamp.color = UIColor(red: 1, green: 0.80, blue: 0.61, alpha: 1)
-            diffuser.light = lamp
-        }
+        return group.flattenedClone()
+    }
+
+    private func addStreetLight(x: Double, z: Double) {
+        let node = lampMesh.clone()
+        node.position = SCNVector3(Float(x),0,Float(z))
+        scene.rootNode.addChildNode(node)
+        guard abs(x) < 200, abs(z) < 200 else { return }
+        let lamp = SCNLight()
+        lamp.type = .omni
+        lamp.intensity = 530
+        lamp.castsShadow = false
+        lamp.attenuationStartDistance = 2
+        lamp.attenuationEndDistance = 18
+        lamp.color = UIColor(red: 1, green: 0.80, blue: 0.61, alpha: 1)
+        let source = SCNNode()
+        source.light = lamp
+        source.position = SCNVector3(Float(x),7.29,Float(z-2.52))
+        streetLampLights.addChildNode(source)
     }
 
     private func buildCinematicDetails() {
@@ -689,75 +866,99 @@ final class DrivingWorld {
         }
     }
 
-    private func buildDistantSkyline() {
-        // Distant skyline silhouettes add depth beyond the drivable grid.
-        // Shared meshes/materials keep the extra draw cost bounded.
-        let silhouettes: [SCNMaterial] = (0..<4).map { index in
-            let mat = material(UIColor(red: 0.10 + CGFloat(index) * 0.018,
-                                       green: 0.13 + CGFloat(index) * 0.018,
-                                       blue: 0.18 + CGFloat(index) * 0.018,
-                                       alpha: 1), roughness: 0.85)
-            mat.lightingModel = .physicallyBased
-            return mat
+    private func buildUnderpasses() {
+        let concrete = material(UIColor(red: 0.30, green: 0.32, blue: 0.35, alpha: 1), roughness: 0.83)
+        let ribs = material(UIColor(red: 0.17, green: 0.21, blue: 0.26, alpha: 1), roughness: 0.51)
+        let lights = glowMaterial(UIColor(red: 1, green: 0.82, blue: 0.56, alpha: 1), intensity: 1.1)
+        let tunnel = SCNNode()
+        func beam(_ w: CGFloat, _ h: CGFloat, _ d: CGFloat, _ x: Float, _ y: Float, _ z: Float, _ mat: SCNMaterial) {
+            let mesh = SCNBox(width: w, height: h, length: d, chamferRadius: 0.06)
+            mesh.chamferSegmentCount = 1
+            mesh.firstMaterial = mat
+            let piece = SCNNode(geometry: mesh)
+            piece.position = SCNVector3(x,y,z)
+            tunnel.addChildNode(piece)
         }
-        var seed: UInt64 = 0x71D1F7
-        func next(_ limit: Int) -> Int {
-            seed = 2862933555777941757 &* seed &+ 3037000493
-            return Int((seed >> 33) % UInt64(limit))
-        }
-        for side in 0..<4 {
-            for index in 0..<34 {
-                let height = CGFloat(35 + next(95))
-                let width = CGFloat(14 + next(24))
-                let depth = CGFloat(17 + next(25))
-                let mesh = SCNBox(width: width, height: height, length: depth, chamferRadius: 0.3)
-                mesh.firstMaterial = silhouettes[next(silhouettes.count)]
-                let node = SCNNode(geometry: mesh)
-                let axis = Float(-510 + index * 31)
-                let edge: Float = side.isMultiple(of: 2) ? -565 : 565
-                node.position = side < 2
-                    ? SCNVector3(axis, Float(height / 2), edge)
-                    : SCNVector3(edge, Float(height / 2), axis)
-                node.castsShadow = false
-                distantCity.addChildNode(node)
+        beam(25.2, 0.9, 78, 0, 7.2, 0, concrete)
+        for side: Float in [-1,1] {
+            beam(0.7, 7.0, 78, side*12.3, 3.5, 0, concrete)
+            beam(0.5, 0.65, 78, side*11.9, 0.33, 0, ribs)
+            for z in stride(from: -36, through: 36, by: 6) {
+                beam(0.19, 6.2, 0.31, side*11.9, 3.7, Float(z), ribs)
+                beam(0.18, 0.20, 2.0, side*11.75, 4.5, Float(z), lights)
             }
         }
+        let prototype = tunnel.flattenedClone()
+        let entrances = SCNNode()
+        for lane in stride(from: -450, through: 450, by: 150) {
+            let center = Float(CarDynamics.cityHalfLength + 2)
+            for edge in [-center,center] {
+                for horizontal in [false,true] {
+                    let gate = prototype.clone()
+                    gate.position = horizontal ? SCNVector3(edge,0,Float(lane)) : SCNVector3(Float(lane),0,edge)
+                    gate.eulerAngles.y = horizontal ? .pi/2 : 0
+                    entrances.addChildNode(gate)
+                }
+            }
+        }
+        scene.rootNode.addChildNode(entrances)
     }
 
     private func createCar() {
         car.name = "player-car"
         scene.rootNode.addChildNode(car)
+        let boost = SCNLight()
+        boost.type = .omni
+        boost.intensity = 0
+        boost.attenuationStartDistance = 0.5
+        boost.attenuationEndDistance = 7
+        boost.color = UIColor(red: 0.60, green: 0.14, blue: 1.0, alpha: 1)
+        let boostNode = SCNNode()
+        boostNode.position = SCNVector3(0, 0.42, 2.3)
+        boostNode.light = boost
+        car.addChildNode(boostNode)
+        nitroLight = boost
         vehicleVisual.name = "car-visual-forward-minus-z"
         car.addChildNode(vehicleVisual)
-        // Soft chassis/tire contact shadow makes the car look grounded.
-        let shadowMaterial = SCNMaterial()
-        shadowMaterial.diffuse.contents = CityVisuals.contactShadow()
-        shadowMaterial.lightingModel = .constant
-        shadowMaterial.transparencyMode = .dualLayer
-        shadowMaterial.writesToDepthBuffer = false
-        shadowMaterial.isDoubleSided = true
-        let shadow = SCNNode(geometry: SCNPlane(width: 3.3, height: 5.5))
-        shadow.geometry?.firstMaterial = shadowMaterial
-        shadow.position = SCNVector3(0, 0.076, 0)
-        shadow.eulerAngles.x = -.pi / 2
-        shadow.castsShadow = false
-        shadow.categoryBitMask = 2
-        car.addChildNode(shadow)
+        car.addChildNode(CityVisuals.vehicleShadow())
         installCarGeometry(style: .street)
+    }
+
+    private func createStuntRival() {
+        stuntRival.name = "cinematic-stunt-rival"
+        let paint = VehicleArt.mat(CarPaint.inferno.color, metal: 0.62, rough: 0.18)
+        if let assembly = VehicleAssetLoader.installIfAvailable(style: .hyper,
+                                                                  into: stuntRival,
+                                                                  paint: paint,
+                                                                  finish: .inferno) {
+            stuntRivalFlames = assembly.flames
+            stuntRivalFlames.forEach { $0.isHidden = false }
+        } else {
+            let body = SCNBox(width: 2.15, height: 0.70, length: 4.25, chamferRadius: 0.22)
+            body.firstMaterial = paint
+            stuntRival.addChildNode(SCNNode(geometry: body))
+        }
+        stuntRival.scale = SCNVector3(0.80, 0.80, 0.80)
+        stuntRival.isHidden = true
+        scene.rootNode.addChildNode(stuntRival)
     }
 
     private func installCarGeometry(style: CarStyle) {
         vehicleVisual.childNodes.forEach { $0.removeFromParentNode() }
         paintMaterial = VehicleArt.mat(displayedPaint.color, metal: 0.63, rough: 0.17)
+        paintMaterial.clearCoat.contents = 0.72
+        paintMaterial.clearCoatRoughness.contents = 0.12
         if let highDetail = VehicleAssetLoader.installIfAvailable(style: style,
                                                                   into: vehicleVisual,
-                                                                  paint: paintMaterial) {
+                                                                  paint: paintMaterial, finish: displayedPaint) {
+            bodyMaterials = highDetail.bodyMaterials
             wheelNodes = highDetail.wheels
             nitroFlames = highDetail.flames
             brakeLights = highDetail.brakeLights
             vehicleVisual.scale = SCNVector3(1, 1, 1)
         } else {
             let parts = VehicleArt.install(into: vehicleVisual, paint: paintMaterial)
+            bodyMaterials = []
             wheelNodes = parts.wheels
             nitroFlames = parts.flames
             brakeLights = parts.brakeLights
@@ -783,19 +984,22 @@ final class DrivingWorld {
 
     private func createCamera() {
         camera.camera = SCNCamera()
-        camera.camera?.fieldOfView = 70
+        camera.camera?.fieldOfView = 62
         camera.camera?.wantsHDR = true
-        camera.camera?.exposureOffset = -0.65
+        camera.camera?.exposureOffset = -0.48
         camera.camera?.wantsExposureAdaptation = false
-        camera.camera?.bloomIntensity = 0.24
+        camera.camera?.bloomIntensity = 0.18
         camera.camera?.bloomThreshold = 1.15
         camera.camera?.bloomBlurRadius = 8
-        camera.camera?.vignettingIntensity = 0.26
-        camera.camera?.screenSpaceAmbientOcclusionIntensity = 0.32
-        camera.camera?.screenSpaceAmbientOcclusionRadius = 1.9
+        camera.camera?.vignettingIntensity = 0.20
+        camera.camera?.screenSpaceAmbientOcclusionIntensity = 0.42
+        camera.camera?.screenSpaceAmbientOcclusionRadius = 2.2
         camera.camera?.zNear = 0.08
-        camera.camera?.zFar = 500
+        camera.camera?.zFar = 840
         camera.position = SCNVector3(3.5, 4, 47)
+        let flare = CityVisuals.sunFlare()
+        camera.addChildNode(flare)
+        sunFlareNode = flare
         scene.rootNode.addChildNode(camera)
     }
 
@@ -818,13 +1022,13 @@ final class DrivingWorld {
     }
 
     private func addBox(width: Double, height: Double, length: Double,
-                        at position: SCNVector3, material: SCNMaterial) {
+                        at position: SCNVector3, material: SCNMaterial, parent: SCNNode? = nil) {
         let geo = SCNBox(width: CGFloat(width), height: CGFloat(height),
                          length: CGFloat(length), chamferRadius: 0)
         geo.firstMaterial = material
         let node = SCNNode(geometry: geo)
         node.position = position
-        scene.rootNode.addChildNode(node)
+        (parent ?? scene.rootNode).addChildNode(node)
     }
 
     private func addCarBox(width: Double, height: Double, length: Double,
