@@ -38,6 +38,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     private let boxCount: Int
     private let cylinderCount: Int
     private let signs: MTLTexture
+    private(set) var lights: NightLighting?
     private let depth: MTLDepthStencilState
     private let reverseDepth: MTLDepthStencilState
     private var blocks: [Block] = []
@@ -69,9 +70,11 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         vertices = geometry
         super.init()
 
+        var grid = LightGrid()
         for x in stride(from: -375, through: 375, by: 150) {
             for z in stride(from: -375, through: 375, by: 150) {
                 let kit = CityArchitecture(x: x, z: z, buildings: buildings)
+                grid.add(kit.boxes, block: [Float(x), Float(z)])
                 let parts = kit.boxes + kit.details + kit.cylinders
                 guard let buffer = Self.buffer(parts, on: gpu) else { return nil }
                 blocks.append(Block(center: [Float(x), Float(z)], parts: buffer,
@@ -79,6 +82,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
                                     cylinders: kit.cylinders.count))
             }
         }
+        lights = NightLighting(device: gpu, grid: grid)
         node.name = "generated-city"
         node.boundingBox = (SCNVector3(-465, 0, -465), SCNVector3(465, 166, 465))
         node.castsShadow = false
@@ -113,6 +117,12 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         encoder.setVertexBuffer(vertices, offset: 0, index: 0)
         encoder.setFragmentBytes(&current.lighting, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setFragmentTexture(signs, index: 0)
+        encoder.setFragmentTexture(lights?.fixtures ?? signs, index: 1)
+        encoder.setFragmentTexture(lights?.vehicles ?? signs, index: 2)
+        // Zero W disables local queries if allocation failed.
+        var worldEye = eye
+        worldEye.w = lights == nil ? 0 : 1
+        encoder.setFragmentBytes(&worldEye, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
 
         // Conservative clip-space bounds include overhanging cables, the
         // tallest possible antenna and the reflected view on wet asphalt.

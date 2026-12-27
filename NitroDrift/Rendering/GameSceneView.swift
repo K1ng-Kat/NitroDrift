@@ -40,20 +40,19 @@ struct GameSceneView: UIViewRepresentable {
         let useRefraction = session.graphicsQuality == .ultra
             && session.weather == .rain
             && session.screenRefractionEnabled
-        if context.coordinator.refractionActive != useRefraction {
-            if useRefraction {
-                if context.coordinator.refractionTechnique == nil {
-                    context.coordinator.refractionTechnique = ScreenSpaceWater.makeTechnique()
-                }
-                uiView.technique = context.coordinator.refractionTechnique
-                context.coordinator.refractionActive = uiView.technique != nil
-                if context.coordinator.refractionActive {
-                    context.coordinator.world.scene.rootNode.addChildNode(context.coordinator.roadReference)
-                }
-            } else {
-                context.coordinator.roadReference.removeFromParentNode()
-                uiView.technique = nil
-                context.coordinator.refractionActive = false
+        // Replace the pass graph only on entering/leaving night or Ultra
+        // refraction. The road depth grid belongs exclusively to the latter.
+        let night = session.timeOfDay == .night
+        let coordinator = context.coordinator
+        if coordinator.nightBloom != night || coordinator.refractionActive != useRefraction {
+            if coordinator.refractionActive {
+                coordinator.roadReference.removeFromParentNode()
+            }
+            uiView.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: useRefraction)
+            coordinator.nightBloom = night
+            coordinator.refractionActive = useRefraction && uiView.technique != nil
+            if coordinator.refractionActive {
+                coordinator.world.scene.rootNode.addChildNode(coordinator.roadReference)
             }
         }
     }
@@ -71,7 +70,7 @@ struct GameSceneView: UIViewRepresentable {
         private let gamepad = RacingGamepad()
         weak var view: SCNView?
         lazy var roadReference = ScreenSpaceWater.referenceGrid()
-        var refractionTechnique: SCNTechnique?
+        var nightBloom = false
         var refractionActive = false
         private var displayLink: CADisplayLink?
         private var previousTimestamp: CFTimeInterval = 0
@@ -97,6 +96,9 @@ struct GameSceneView: UIViewRepresentable {
             previousTimestamp = display.timestamp
             gamepad.poll(session)
             world.advance(dt, session: session)
+            if session.timeOfDay == .night, let queue = view?.commandQueue {
+                world.uploadVehicleLights(queue: queue)
+            }
             if session.weather == .rain, let view, let queue = view.commandQueue {
                 let scale = view.contentScaleFactor
                 let pixels = CGSize(width: (view.bounds.width * scale).rounded(),

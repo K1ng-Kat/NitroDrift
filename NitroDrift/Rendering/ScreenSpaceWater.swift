@@ -1,8 +1,8 @@
 import SceneKit
 import UIKit
 
-/// Optional Ultra refraction. Use the nearest visible surface to mask the
-/// road so cars and curbs in front of the water stay undistorted.
+/// Share one main scene render between night bloom and optional Ultra
+/// refraction. Bloom sees the entire image, refraction only the visible road.
 enum ScreenSpaceWater {
     private static let roadMask = 4
 
@@ -31,48 +31,56 @@ enum ScreenSpaceWater {
         return grid
     }
 
-    static func makeTechnique() -> SCNTechnique? {
-        let scenePass: [String: Any] = [
+    static func makeTechnique(night: Bool = false, refraction: Bool = true) -> SCNTechnique? {
+        guard night || refraction else { return nil }
+        func quad(_ shader: String, _ inputs: [String: String], _ target: String) -> [String: Any] {
+            // SceneKit expects a program entry even with Metal functions.
+            ["draw": "DRAW_QUAD", "program": shader,
+             "metalVertexShader": "ndWaterQuad", "metalFragmentShader": shader,
+             "inputs": inputs, "outputs": ["color": target]]
+        }
+
+        var passes: [String: Any] = [:]
+        var targets: [String: Any] = [:]
+        var sequence = ["scene"]
+        passes["scene"] = [
             "draw": "DRAW_SCENE",
             "excludeCategoryMask": roadMask,
             "outputs": ["color": "sceneColor", "depth": "sceneDepth"],
-            "colorStates": [
-                "clear": true,
-                "clearColor": "sceneBackground"
-            ]
-        ]
-        let reference: [String: Any] = [
-            "draw": "DRAW_SCENE",
-            "includeCategoryMask": roadMask,
-            "outputs": ["color": "coverage", "depth": "roadDepth"],
-            "colorStates": ["clear": true, "clearColor": "0 0 0 0"]
-        ]
-        let composite: [String: Any] = [
-            "draw": "DRAW_QUAD",
-            // SceneKit expects a program entry even with Metal functions.
-            "program": "water_composite",
-            "metalVertexShader": "ndWaterQuad",
-            "metalFragmentShader": "ndWaterRefraction",
-            "inputs": [
-                "colorSampler": "sceneColor",
-                "depthSampler": "sceneDepth",
-                "roadSampler": "roadDepth"
-            ],
-            "outputs": ["color": "COLOR"]
-        ]
-        return SCNTechnique(dictionary: [
-            "passes": [
-                "scene": scenePass,
-                "reference": reference,
-                "composite": composite
-            ],
-            "sequence": ["scene", "reference", "composite"],
-            "targets": [
-                "sceneColor": ["type": "color"],
-                "sceneDepth": ["type": "depth", "format": "depth32f"],
-                "coverage": ["type": "color", "format": "r8"],
-                "roadDepth": ["type": "depth", "format": "depth32f"]
-            ]
-        ])
+            "colorStates": ["clear": true, "clearColor": "sceneBackground"]
+        ] as [String: Any]
+        // Preserve values above display white for the bright pass.
+        targets["sceneColor"] = night ? ["type": "color", "format": "rgba16f"] : ["type": "color"]
+        targets["sceneDepth"] = ["type": "depth", "format": "depth32f"]
+        var inputs = ["colorSampler": "sceneColor"]
+        var shader = "ndWaterRefraction"
+        if refraction {
+            targets["coverage"] = ["type": "color", "format": "r8"]
+            targets["roadDepth"] = ["type": "depth", "format": "depth32f"]
+            passes["reference"] = [
+                "draw": "DRAW_SCENE",
+                "includeCategoryMask": roadMask,
+                "outputs": ["color": "coverage", "depth": "roadDepth"],
+                "colorStates": ["clear": true, "clearColor": "0 0 0 0"]
+            ] as [String: Any]
+            sequence.append("reference")
+            inputs["depthSampler"] = "sceneDepth"
+            inputs["roadSampler"] = "roadDepth"
+        }
+        if night {
+            let small: [String: Any] = ["type": "color", "format": "rgba16f", "scaleFactor": 0.25]
+            targets["bright"] = small
+            targets["horizontal"] = small
+            targets["bloom"] = small
+            passes["extract"] = quad("ndBrightPass", ["colorSampler": "sceneColor"], "bright")
+            passes["blurX"] = quad("ndBlurX", ["colorSampler": "bright"], "horizontal")
+            passes["blurY"] = quad("ndBlurY", ["colorSampler": "horizontal"], "bloom")
+            sequence += ["extract", "blurX", "blurY"]
+            inputs["bloomSampler"] = "bloom"
+            shader = refraction ? "ndNightWet" : "ndNightDry"
+        }
+        passes["composite"] = quad(shader, inputs, "COLOR")
+        sequence.append("composite")
+        return SCNTechnique(dictionary: ["passes": passes, "sequence": sequence, "targets": targets])
     }
 }

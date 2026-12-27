@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 using namespace metal;
+#include "LocalLighting.txt"
 
 struct CityVertex {
     float3 position;
@@ -89,6 +90,15 @@ float3 roomRadiance(float2 window, float2 aperture, float3 ray, float seed, floa
     float3 tint = mix(float3(0.56, 0.74, 1.0), float3(1.0, 0.71, 0.41), step(0.28, fract(seed * 5.1)));
     float power = mix(0.055, 0.14 + 0.75 * lights, step(0.53, seed));
     if (shop) power = 0.23 + 0.52 * lights;
+    if (lights > 0.99) {
+        if (shop) {
+            power = 2.15;
+        } else {
+            // Stable per apartment. Leave the unoccupied rooms dark.
+            power = seed >= 2.0 / 3.0 ? 1.25 + 1.15 * fract(39.7 * seed) : 0.009;
+            tint = mix(float3(0.42, 0.69, 1.0), float3(1.0, 0.60, 0.265), step(0.26, fract(seed * 19.0)));
+        }
+    }
     float value = 0.68;
     if (t == travel.y) {
         float2 d = abs(hit.xz - 0.5);
@@ -147,7 +157,10 @@ float3 cityBRDF(Finish mat, float3 n, float3 v, float mode) {
 
 fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
                               constant float4 &lighting [[buffer(0)]],
-                              texture2d<float> signs [[texture(0)]]) {
+                              constant float4 &eye [[buffer(1)]],
+                              texture2d<float> signs [[texture(0)]],
+                              texture2d<float> fixtures [[texture(1)]],
+                              texture2d<float> vehicles [[texture(2)]]) {
     constexpr sampler signSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
     float3 n = normalize(in.normal);
     float3 v = normalize(in.toEye);
@@ -164,6 +177,7 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
     float y = p.y + 0.5 * size.y;
     float2 st = abs(n.y) > 0.7 ? p.xz : float2(x, y);
     float mode = lighting.x;
+    bool night = mode > 1.5;
     float glow = mode < 0.5 ? 0.08 : mode < 1.5 ? 0.48 : 1.0;
     float pixel = max(0.001, max(length(dfdx(st)), length(dfdy(st))));
     float detail = 1.0 - smoothstep(0.025, 0.14, pixel);
@@ -187,6 +201,10 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
         float2 span = (modern ? float2(0.47, 0.39) : kind == Brick ? float2(0.26, 0.32) : float2(0.32, 0.36)) * pitch;
         float2 edge = span - abs(pane);
         float seed = cityHash(cell + param);
+        if (night) {
+            float face = dot(round(n.xz), float2(17.0, 71.0));
+            seed = cityHash(cell + float2(param + face, 2.17 * param - face));
+        }
         float border = min(edge.x, edge.y);
         float bar = min(abs(pane.x), abs(pane.y - 0.15 * pitch.y));
         if (border > -0.065 && (border < 0.055 || bar < 0.035)) {
@@ -203,11 +221,12 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
             float blind = fract(seed * 11.0);
             if (blind > 0.68 && pane.y > span.y * (2.7 - 2.6 * blind)) {
                 float slats = 0.88 + 0.12 * detail * sin(pane.y * 99.0);
-                room = mix(room, float3(0.13, 0.14, 0.15) * slats, 0.76);
+                float shade = night && seed < 2.0 / 3.0 ? 0.05 : 1.0;
+                room = mix(room, float3(0.13, 0.14, 0.15) * slats * shade, 0.76);
             }
             float transmission = 0.96 * (1.0 - pow(1.0 - saturate(ray.z), 5.0));
             mat.base = float3(0.014, 0.038, 0.071);
-            mat.emission = room * transmission * smoothstep(0.025, 0.15, border);
+            mat.emission = room * (night ? max(0.50, transmission) : transmission) * smoothstep(0.025, 0.15, border);
             mat.rough = 0.095 + 0.07 * seed;
             mat.slope = 0.008 * sin(st * 3.5 + param) + grit * 0.005;
         } else if (kind == Brick) {
@@ -238,6 +257,13 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
             mat.metal = 0.59;
             mat.slope = grit * 0.027;
         }
+        // The nearest window is the aperture in this facade cell. Its
+        // soft light falls across the frame, sill and neighbouring masonry.
+        if (night && seed >= 2.0 / 3.0 && (border < 0.055 || bar < 0.035)) {
+            float3 spill = mix(float3(0.42, 0.69, 1.0), float3(1.0, 0.60, 0.265), step(0.26, fract(seed * 19.0)));
+            float reach = 1.0 - smoothstep(0.0, min(0.52, pitch.x * 0.5 - span.x), length(min(edge, 0.0)));
+            mat.emission += spill * (mat.base * 0.38 + 0.015) * reach * reach;
+        }
         mat.base *= 0.55 + 0.45 * smoothstep(0.0, 0.65, size.y - y);
     } else if (kind == Shop && front) {
         float bay = (x / width + 0.5) * 5.0;
@@ -250,6 +276,10 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
         if (y > 0.27 && y < 2.83 && abs(pane.x) > 0.028) {
             mat.emission = roomRadiance(pane, float2(width / 5.0, 2.56), ray, seed, glow, true)
                          * (1.0 - pow(1.0 - saturate(ray.z), 5.0));
+            if (night) {
+                float3 light = fmod(param, 3.0) == 0.0 ? float3(0.48, 0.78, 1.0) : float3(1.0, 0.64, 0.33);
+                mat.emission += light * (0.12 + 0.16 * seed);
+            }
         } else {
             mat.metal = 0.65;
             mat.rough = 0.4;
@@ -266,12 +296,16 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
         mat.rough = mix(0.42, 0.22, ink);
         mat.slope = grit * (0.036 - 0.028 * ink);
         mat.emission = mix(pigment * glow * 0.65, float3(1, 0.94, 0.81) * (1.0 + glow), ink);
+        if (night) {
+            float3 tint = ndSignColor(pigment);
+            mat.emission = mix(tint * 0.32, 5.8 * tint + 0.92, ink);
+        }
     } else if (kind == Lamp || kind == Signal) {
-        float strength = 0.88 + glow;
+        float strength = night ? 11.0 : 0.88 + glow;
         if (kind == Signal) {
             float on = param < 3.0 ? lighting.y : lighting.z;
             bool lit = front && length(uv.xy) < 0.5 && fmod(param, 3.0) == on;
-            strength = lit ? 2.25 : 0.0;
+            strength = lit ? (night ? 5.0 : 2.25) : 0.0;
             mat.base *= 0.08;
         }
         mat.rough = 0.16;
@@ -308,6 +342,10 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
     mat.rough = clamp(mat.rough + 0.045 * grit.x - 0.1 * lighting.w * mat.rough, 0.085, 0.96);
     n = normalize(n + tangent * mat.slope.x + up * mat.slope.y);
     float3 col = cityBRDF(mat, n, v, mode);
+    if (night && eye.w > 0.5 && kind != Sign && kind != Lamp && kind != Signal) {
+        col += ndLocalLights(eye.xyz - in.toEye, n, v, mat.base, mat.rough, mat.metal,
+                             in.distance, fixtures, vehicles);
+    }
     float3 haze = mode < 0.5 ? float3(0.54, 0.68, 0.78) : mode < 1.5 ? float3(0.38, 0.31, 0.35) : float3(0.02, 0.03, 0.065);
     col = mix(col, haze * haze, smoothstep(95.0, lighting.w > 0.5 ? 235.0 : 315.0, in.distance));
     return half4(half3(col), 1.0h);

@@ -72,6 +72,7 @@ enum VehicleFinish {
         m.shaderModifiers = [.surface: lacquer]
         m.setValue(NSValue(scnMatrix4: SCNMatrix4Identity), forKey: "ndChassis")
         m.setValue(0.0, forKey: "ndAtlas")
+        m.setValue(Float(0), forKey: "ndNightBrake")
         recolor(m, color)
         return m
     }
@@ -104,6 +105,7 @@ enum VehicleFinish {
     float3 ndPigment;
     float4x4 ndChassis;
     float ndAtlas;
+    float ndNightBrake;
     \(SurfaceDetail.grain)
     float3 ndBody = (ndChassis * float4(ndPoint, 1.0)).xyz;
     float3 ndSource = _surface.diffuse.rgb;
@@ -145,5 +147,48 @@ enum VehicleFinish {
     _surface.clearCoat = ndPanel * 0.88 * (1.0 - ndDust);
     _surface.clearCoatRoughness = 0.12 + 0.58 * ndDust;
     _surface.normal = normalize(_surface.normal + ndRelief * ndPanel * (0.15 * ndFlake + 0.08 * ndDust * ndClose));
+
+    // The imported bodies share a single atlas with their lenses. Illuminate
+    // the existing housings in driving coordinates: -Z leads and +Z trails.
+    // ndNightBrake = 0 in daylight, 1 at night, 2 while braking at night.
+    if (ndNightBrake > 0.5 && ndAtlas > 0.5 && abs(ndBody.z) > 2.0) {
+        bool rear = ndBody.z > 0.0;
+        float lens = 0.0;
+        float core = 0.0;
+        if (ndAtlas == 1.0) {
+            // Street GT: circular rear rings and paired projector lamps.
+            float r = rear ? length((ndLens - float2(0.625, 0.623)) / float2(0.094, 0.061))
+                           : min(distance(ndLens, float2(0.464, 0.685)),
+                                 distance(ndLens, float2(0.685, 0.685))) / 0.078;
+            if (rear ? ndBody.z > 2.045 : ndBody.z < -2.13) {
+                lens = 1.0 - smoothstep(0.86, 1.0, r);
+                core = rear ? 1.0 - smoothstep(0.055, 0.24, abs(r - 0.69))
+                            : 1.0 - smoothstep(0.25, 0.93, r);
+            }
+        } else {
+            // The strip lenses use their source pigment to retain the trim
+            // between diodes. The chassis bounds exclude other bright paint.
+            bool apex = ndAtlas == 2.0;
+            float2 center = apex ? (rear ? float2(0.505, 0.534) : float2(0.467, 0.680))
+                                 : (rear ? float2(0.618, 0.402) : float2(0.455, 0.710));
+            float2 span = apex ? (rear ? float2(0.207, 0.055) : float2(0.222, 0.050))
+                               : (rear ? float2(0.109, 0.029) : float2(0.180, 0.069));
+            float2 d = abs(ndLens - center) / span;
+            if (rear ? ndBody.z > (apex ? 2.0 : 2.244) : ndBody.z < (apex ? -2.08 : -2.16)) {
+                float glass = rear ? smoothstep(0.20, 0.42, ndSource.r)
+                                   : smoothstep(0.06, 0.21, ndSource.r - ndSource.g);
+                lens = (1.0 - smoothstep(0.88, 1.0, max(d.x, d.y))) * glass;
+                core = 1.0 - smoothstep(0.18, 0.80, d.y);
+            }
+        }
+        if (lens > 0.0) {
+            float3 tint = rear ? float3(1.0, 0.009, 0.014) : float3(0.78, 0.91, 1.0);
+            float power = rear ? mix(6.6, 11.0, saturate(ndNightBrake - 1.0)) : 11.5;
+            _surface.emission.rgb += tint * (lens * power * (0.58 + 0.42 * core));
+            _surface.diffuse.rgb = mix(_surface.diffuse.rgb, tint * 0.13, lens);
+            _surface.roughness = mix(_surface.roughness, 0.145, lens);
+            _surface.metalness *= 1.0 - lens;
+        }
+    }
     """
 }

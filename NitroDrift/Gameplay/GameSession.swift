@@ -161,7 +161,7 @@ final class GameSession: ObservableObject {
 
     init() {
         let s = UserDefaults.standard
-        timeOfDay = StreetTimeOfDay(rawValue: s.string(forKey: "streetTimeOfDay") ?? "") ?? .sunset
+        timeOfDay = StreetTimeOfDay(rawValue: s.string(forKey: "streetTimeOfDay") ?? "") ?? .night
         weather = StreetWeatherMode(rawValue: s.string(forKey: "streetWeather") ?? "") ?? .dry
         graphicsQuality = GraphicsQuality(rawValue: s.string(forKey: "graphicsQuality") ?? "") ?? (ProcessInfo.processInfo.physicalMemory >= 4_000_000_000 ? .cinematic : .balanced)
         screenRefractionEnabled = s.object(forKey: "screenRefractionEnabled") as? Bool ?? true

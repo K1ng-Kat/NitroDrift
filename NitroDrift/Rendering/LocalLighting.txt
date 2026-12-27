@@ -1,0 +1,95 @@
+// Shared Metal source. Compiled into City.metal and injected into the
+// SceneKit PBR surface modifiers for pavement, cars, props and road paint.
+float3 ndSignColor(float3 pigment) {
+    float3 c = pigment / max(0.001, max(pigment.r, max(pigment.g, pigment.b)));
+    if (c.b > c.g && c.g > c.r) c.g = 0.34 + 0.44 * c.g;
+    if (c.r > c.g && c.b > c.g) c.b = max(c.b, 0.47);
+    return 0.018 + c;
+}
+
+float3 ndLocalLights(float3 p, float3 n, float3 v, float3 base, float rough, float metalness,
+                     float range, texture2d<float> fixtures, texture2d<float> vehicles) {
+    if (range > 185.0 || p.y > 20.0 || max(abs(p.x), abs(p.z)) >= 512.0) return float3(0);
+    float3 light = 0.0;
+    float3 reflected = reflect(-v, n);
+    float3 diffuse = (0.018 + min(base, 0.56) * 0.74) * (1.0 - 0.48 * metalness);
+    float gloss = 1.0 - saturate(rough);
+    float3 f0 = mix(float3(0.042), base, metalness);
+    uint2 cell = uint2((p.xz + 512.0) * 0.25);
+    cell.x *= 2;
+    for (uint group = 0; group < 2; ++group) {
+        float4 indices = fixtures.read(cell + uint2(group, 0));
+        for (uint j = 0; j < 4; ++j) {
+            if (indices[j] < 1.0) break;
+            uint id = uint(indices[j]) - 1;
+            uint2 address = uint2((id % 128) * 4, 256 + id / 128);
+            float4 source = fixtures.read(address);
+            float4 span = fixtures.read(address + uint2(2, 0));
+            float3 toLamp = source.xyz - p;
+            toLamp.xz -= span.xy * clamp(dot(toLamp.xz, span.xy), -span.z, span.z);
+            float d2 = dot(toLamp, toLamp);
+            if (d2 >= source.w * source.w) continue;
+            float4 power = fixtures.read(address + uint2(1, 0));
+            float3 l = toLamp * rsqrt(max(0.001, d2));
+            float falloff = saturate(1.0 - d2 / (source.w * source.w));
+            float3 energy = power.rgb * falloff * falloff;
+            if (power.w == 3.0) {
+                // Cut-off luminaire, with a soft-edged cone under the pole.
+                energy *= smoothstep(0.42, 0.93, l.y) * 560.0 / (20.0 + d2);
+            } else if (power.w == 1.0) {
+                energy = ndSignColor(power.rgb) * falloff * falloff * 36.0 / (5.0 + d2);
+            } else if (power.w == 2.0) {
+                energy *= 8.0 / (4.0 + d2);
+            } else {
+                energy *= smoothstep(0.05, 0.85, l.y) * 25.0 / (6.0 + d2);
+            }
+            float nl = saturate(dot(n, l));
+            float halfLobe = saturate(1.0 - (1.0 - dot(reflected, l)) * (3.0 + 54.0 * gloss * gloss));
+            float specular = halfLobe * halfLobe * gloss * (0.65 + 2.8 * gloss);
+            light += energy * (diffuse * (0.105 + nl * 0.895) + f0 * specular * nl);
+        }
+        if (indices.w == 0.0) break;
+    }
+    // The two lobes spread from the actual lamp spacing. Resolve lateral
+    // distance and cut-off height in car space, including on turns.
+    if (p.y < 5.0 && range < 110.0) {
+        float4 cars = vehicles.read(uint2((p.xz + 512.0) / 16.0));
+        for (uint i = 0; i < 4; ++i) {
+            if (cars[i] < 1.0) break;
+            uint slot = uint(cars[i] - 1.0);
+            float4 pose = vehicles.read(uint2(slot, 64));
+            float2 delta = p.xz - pose.xy;
+            float along = dot(delta, pose.zw);
+            bool rear = along < 0.0;
+            float4 lens = vehicles.read(uint2(slot, rear ? 66 : 65));
+            float depth = abs(along) - lens.z;
+            if (depth < -0.06 || depth > (rear ? 5.4 : lens.w)) continue;
+            float2 right = float2(-pose.w, pose.z);
+            float side = dot(delta, right);
+            float dy = p.y - lens.y;
+            float2 dx = side + float2(-lens.x, lens.x);
+            float brightness;
+            if (rear) {
+                float2 r2 = dx * dx + dy * dy + depth * depth;
+                float2 pool = saturate(1.0 - r2 / 29.0);
+                float2 red = pool * pool / (0.84 + r2);
+                brightness = (red.x + red.y) * lens.w * smoothstep(-0.06, 0.42, depth);
+            } else {
+                float width = 0.32 + 0.30 * depth;
+                float2 beam = 1.0 - smoothstep(float2(0.15), float2(1.0), abs(dx) / width);
+                float aim = (dy + 0.064 * depth) / (0.23 + depth * 0.16);
+                float cutoff = smoothstep(-1.0, -0.22, aim) * (1.0 - smoothstep(0.29, 0.55, aim));
+                brightness = (beam.x + beam.y) * cutoff * 3.5 * (1.0 - smoothstep(4.0, lens.w, depth));
+            }
+            float3 l = float3(-delta.x, -dy, -delta.y);
+            l.xz += (sign(side) * lens.x) * right + (sign(along) * lens.z) * pose.zw;
+            l *= rsqrt(max(0.001, dot(l, l)));
+            float incidence = saturate(dot(n, l));
+            float highlight = saturate(1.0 - (1.0 - dot(reflected, l)) * 28.0);
+            float3 color = rear ? float3(1, 0.007, 0.013) : float3(0.67, 0.84, 1);
+            light += color * brightness * (diffuse * (0.21 + 0.79 * saturate(incidence * 4.0))
+                    + f0 * gloss * highlight * highlight);
+        }
+    }
+    return light * (1.0 - smoothstep(115.0, 185.0, range));
+}

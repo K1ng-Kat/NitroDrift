@@ -1,4 +1,5 @@
 import Foundation
+import simd
 import SceneKit
 import UIKit
 
@@ -29,6 +30,10 @@ final class StreetSystems {
     private var rival: MovingCar?
     private var police: [MovingCar] = []
     private var gates: [SCNNode] = []
+    private var nightLights: NightLighting?
+    private let headlights = NSHashTable<SCNMaterial>.weakObjects()
+    private let taillights = NSHashTable<SCNMaterial>.weakObjects()
+    private let paintwork = NSHashTable<SCNMaterial>.weakObjects()
     private var lastMode: DriveMode = .freeRide
     private var coolDown = 0.0
     private var tickTime = 0.0
@@ -279,9 +284,34 @@ final class StreetSystems {
         return mat
     }
 
+    // Reuse the exact rendered transforms, including police and rivals.
+    func collectLights(in grid: inout VehicleLightGrid, near eye: SIMD2<Float>) {
+        func add(_ car: MovingCar) {
+            let node = car.node
+            guard !node.isHidden else { return }
+            let position = SIMD2(node.position.x, node.position.z)
+            guard simd_distance_squared(position, eye) < 150 * 150 else { return }
+            let direction = node.simdWorldFront
+            grid.add(position: position, forward: [direction.x, direction.z],
+                     head: [0.70, 0.86, 2.17, 23], tail: [0.70, 0.86, 2.17, 3.6])
+        }
+        for car in traffic { add(car) }
+        if let rival { add(rival) }
+        for car in police { add(car) }
+    }
+
+    func illuminate(using lights: NightLighting?, night: Bool) {
+        nightLights = night ? lights : nil
+        for lamp in headlights.allObjects { lamp.emission.intensity = night ? 9 : 1.75 }
+        for lamp in taillights.allObjects { lamp.emission.intensity = night ? 6 : 1.75 }
+        for paint in paintwork.allObjects { lights?.setNight(night, on: paint) }
+    }
+
     private func makeVehicle(color: UIColor, police: Bool = false) -> SCNNode {
         let root = SCNNode()
         let paint = VehicleFinish.paint(color)
+        paintwork.add(paint)
+        nightLights?.setNight(true, on: paint)
         let lower = SculptedCarShell.make(paint: paint)
         lower.scale = SCNVector3(0.96, 0.90, 0.96)
         root.addChildNode(lower)
@@ -313,6 +343,12 @@ final class StreetSystems {
 
         let white = glowing(UIColor(red: 0.95, green: 0.96, blue: 0.85, alpha: 1))
         let tail = glowing(UIColor(red: 0.95, green: 0.07, blue: 0.09, alpha: 1))
+        headlights.add(white)
+        taillights.add(tail)
+        if nightLights != nil {
+            white.emission.intensity = 9
+            tail.emission.intensity = 6
+        }
         for x: Float in [-0.70, 0.70] {
             for z: Float in [-2.17, 2.17] {
                 let lamp = SCNNode(geometry: SCNBox(width: 0.44, height: 0.10,

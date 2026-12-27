@@ -48,7 +48,7 @@ final class PlanarRoadReflection {
         return true
     }
 
-    func render(from camera: SCNNode, pixels: CGSize, surfaces: [SCNMaterial]) {
+    func render(from camera: SCNNode, pixels: CGSize, surfaces: [SCNMaterial], lights: NightLighting?) {
         guard let source = camera.camera, pixels.width >= 2, pixels.height >= 2 else { return }
         let width = Int(pixels.width) / 2, height = Int(pixels.height) / 2
         let existing = pass.colorAttachments[0].texture
@@ -83,7 +83,10 @@ final class PlanarRoadReflection {
         }
         commands.commit()
         if resize {
-            for surface in surfaces { CityVisuals.setReflection(image, on: surface) }
+            for surface in surfaces {
+                CityVisuals.setReflection(image, on: surface)
+                lights?.setNight(true, on: surface)
+            }
         }
     }
 }

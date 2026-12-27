@@ -45,6 +45,13 @@ jobs:
         run: |
           swiftc NitroDrift/Gameplay/CarDynamics.swift scripts/PhysicsSmokeTest.swift -o "$RUNNER_TEMP/physics-smoke"
           "$RUNNER_TEMP/physics-smoke"
+      - name: Install night lighting probes in the disposable simulator checkout
+        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]')
+        run: |
+          cp scripts/NightLightingShots.swift NitroDrift/Rendering/
+          sed -i '' '/context.coordinator.start()/i\
+                  if ProcessInfo.processInfo.arguments.contains("-ndNightViews") { NightLightingShots.run(context.coordinator.world, view: view) }
+          ' NitroDrift/Rendering/GameSceneView.swift
       - name: Build for iOS Simulator
         run: |
           set -o pipefail
@@ -77,15 +84,26 @@ jobs:
           xcrun simctl boot "$DEVICE"
           xcrun simctl bootstatus "$DEVICE" -b
           xcrun simctl install "$DEVICE" "$PWD/build/Debug-iphonesimulator/NitroDrift.app"
-          xcrun simctl launch "$DEVICE" com.kingkat.NitroDrift \
+          DATA="$(xcrun simctl get_app_container "$DEVICE" com.kingkat.NitroDrift data)"
+          xcrun simctl launch --stderr="$RUNNER_TEMP/night.log" "$DEVICE" com.kingkat.NitroDrift -ndNightViews
+          for attempt in {1..90}; do
+            if [[ -s "$DATA/Documents/pbr-back.png" ]]; then break; fi
+            sleep 2
+          done
+          tail -80 "$RUNNER_TEMP/night.log" || true
+          cp "$DATA/Documents"/pbr-*.png "$RUNNER_TEMP/" || true
+          xcrun simctl terminate "$DEVICE" com.kingkat.NitroDrift || true
+          xcrun simctl launch --stderr="$RUNNER_TEMP/rain.log" "$DEVICE" com.kingkat.NitroDrift \
             -streetWeather Rain -graphicsQuality ultra -screenRefractionEnabled YES -ndAutomatedDrive
           sleep 35
-          xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/nitro-ultra-rain.png"
-      - name: Save rendered screenshot
-        if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]')
+          tail -50 "$RUNNER_TEMP/rain.log" || true
+          xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/pbr-ultra.png"
+          test -s "$RUNNER_TEMP/pbr-back.png"
+      - name: Save rendered screenshots
+        if: always() && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]'))
         uses: actions/upload-artifact@v4
         with:
-          name: nitro-ultra-rain-screenshot
-          path: ${{ runner.temp }}/nitro-ultra-rain.png
+          name: night-lighting
+          path: ${{ runner.temp }}/pbr-*.png
           if-no-files-found: ignore
           retention-days: 7

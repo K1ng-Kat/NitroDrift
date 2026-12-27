@@ -13,6 +13,11 @@ final class DrivingWorld {
     private lazy var weatherFX = StreetWeather(scene: scene)
     private var displayedWeather: StreetWeatherMode = .dry
     private var mirror: PlanarRoadReflection?
+    private var receivers: [SCNMaterial] = []
+    private var vehicleGrid = VehicleLightGrid()
+    private var lampState: Float = -1
+    private var fallbackHeads: SCNMaterial?
+    private let daylightPools = SCNNode()
     private var roadSurfaces: [SCNMaterial] = []
 
     private let car = SCNNode()
@@ -73,7 +78,10 @@ final class DrivingWorld {
             weatherFX.configure(wet: wet, quality: session.graphicsQuality)
             if !wet, mirror != nil {
                 mirror = nil
-                for surface in roadSurfaces { CityVisuals.setReflection(nil, on: surface) }
+                for surface in roadSurfaces {
+                    CityVisuals.setReflection(nil, on: surface)
+                    city?.lights?.setNight(session.timeOfDay == .night, on: surface)
+                }
             }
             scene.fogStartDistance = wet ? 100 : 150
             scene.fogEndDistance = wet ? 330 : 440
@@ -119,19 +127,60 @@ final class DrivingWorld {
         } else {
             rivalGhost.isHidden = true
         }
+        let brake = session.input.brake || session.input.analogBrake > 0.1
+        let power: Float = session.timeOfDay == .night ? (brake ? 2 : 1) : 0
+        if lampState != power {
+            paintMaterial.setValue(power, forKey: "ndNightBrake")
+            lampState = power
+        }
         updateCamera(delta, session: session)
         city?.update(camera: camera.position, time: session.timeOfDay,
                      wet: session.weather == .rain, signals: streets.citySignals.lenses)
     }
 
+    func uploadVehicleLights(queue: MTLCommandQueue) {
+        guard displayedTimeOfDay == .night, let lights = city?.lights else { return }
+        vehicleGrid.reset()
+        // Half-spacing, height and distance from chassis origin in metres.
+        // The final component is the beam range or red spill intensity.
+        var head: SIMD4<Float>, tail: SIMD4<Float>
+        switch displayedStyle {
+        case .street: head = [0.58, 0.69, 2.15, 32]; tail = [0.63, 0.63, 2.16, 5]
+        case .sport:  head = [0.47, 0.68, 2.11, 32]; tail = [0.49, 0.54, 2.17, 5]
+        case .hyper:  head = [0.46, 0.71, 2.18, 32]; tail = [0.62, 0.40, 2.27, 5]
+        }
+        if fallbackHeads != nil {
+            head = [0.76, 1.06, 2.30, 32]
+            tail = [0.80, 0.97, 2.25, 5]
+            head.x *= vehicleVisual.scale.x
+            head.z *= vehicleVisual.scale.z
+            tail.x *= vehicleVisual.scale.x
+            tail.z *= vehicleVisual.scale.z
+        }
+        if lampState > 1 { tail.w = 10 }
+        let f = car.simdWorldFront
+        vehicleGrid.add(position: [car.position.x, car.position.z], forward: [f.x, f.z], head: head, tail: tail)
+        streets.collectLights(in: &vehicleGrid, near: [camera.position.x, camera.position.z])
+        lights.upload(vehicleGrid, queue: queue)
+    }
+
     func reflectRoad(from eye: SCNNode, pixels: CGSize, queue: MTLCommandQueue) {
         guard displayedWeather == .rain else { return }
         if mirror == nil { mirror = PlanarRoadReflection(scene: scene, queue: queue) }
-        mirror?.render(from: eye, pixels: pixels, surfaces: roadSurfaces)
+        mirror?.render(from: eye, pixels: pixels, surfaces: roadSurfaces,
+                       lights: displayedTimeOfDay == .night ? city?.lights : nil)
     }
 
     private func configureTimeOfDay(_ mode: StreetTimeOfDay) {
         displayedTimeOfDay = mode
+        let night = mode == .night
+        daylightPools.isHidden = night
+        for material in receivers + roadSurfaces {
+            city?.lights?.setNight(night, on: material)
+        }
+        illuminatePlayer(night)
+        streets.illuminate(using: city?.lights, night: night)
+        configureBloom()
         let sky = CityVisuals.sky(mode)
         scene.background.contents = sky
         scene.lightingEnvironment.contents = mode == .night
@@ -154,14 +203,20 @@ final class DrivingWorld {
             scene.fogColor = UIColor(red: 0.38, green: 0.31, blue: 0.35, alpha: 1)
             camera.camera?.exposureOffset = 0.0
         case .night:
-            ambientLight?.intensity = 480
+            ambientLight?.intensity = 300
             ambientLight?.color = UIColor(red: 0.53, green: 0.65, blue: 1, alpha: 1)
-            directionalLight?.intensity = 1070
+            directionalLight?.intensity = 690
             directionalLight?.color = UIColor(red: 0.70, green: 0.79, blue: 0.98, alpha: 1)
-            scene.lightingEnvironment.intensity = 1.25
+            scene.lightingEnvironment.intensity = 0.90
             scene.fogColor = UIColor(red: 0.02, green: 0.03, blue: 0.065, alpha: 1)
             camera.camera?.exposureOffset = -0.50
         }
+    }
+
+    private func configureBloom() {
+        // At night a single HDR bright pass works with and without refraction.
+        let dayBloom: CGFloat = currentQuality == .ultra ? 0.34 : currentQuality == .cinematic ? 0.24 : 0
+        camera.camera?.bloomIntensity = displayedTimeOfDay == .night ? 0 : dayBloom
     }
 
     private func configureGraphics(_ quality: GraphicsQuality) {
@@ -169,7 +224,7 @@ final class DrivingWorld {
         let cinematic = quality != .balanced
         let ultra = quality == .ultra
         camera.camera?.wantsHDR = cinematic
-        camera.camera?.bloomIntensity = ultra ? 0.34 : cinematic ? 0.24 : 0
+        configureBloom()
         camera.camera?.vignettingIntensity = cinematic ? 0.26 : 0
         camera.camera?.screenSpaceAmbientOcclusionIntensity = ultra ? 0.47 : cinematic ? 0.32 : 0
         directionalLight?.castsShadow = cinematic
@@ -267,7 +322,9 @@ final class DrivingWorld {
         }
 
         let braking = input.brake || input.analogBrake > 0.1
-        for lamp in brakeLights { lamp.emission.intensity = braking ? 3.5 : 1.4 }
+        for lamp in brakeLights {
+            lamp.emission.intensity = displayedTimeOfDay == .night ? (braking ? 11 : 6) : (braking ? 3.5 : 1.4)
+        }
 
         for (index, flame) in nitroFlames.enumerated() {
             flame.isHidden = !canNitro
@@ -392,7 +449,7 @@ final class DrivingWorld {
     private func createEnvironment() {
         // Lighting and backdrop are configured from the selected time of day.
         // No persistent night-only darkness when selecting Daylight / Sunset.
-        let skyTexture = CityVisuals.sky(.sunset)
+        let skyTexture = CityVisuals.sky(.night)
         scene.background.contents = skyTexture
         scene.lightingEnvironment.contents = skyTexture
         scene.lightingEnvironment.intensity = 1.4
@@ -453,6 +510,7 @@ final class DrivingWorld {
         // Raised sidewalks along blocks, leaving intersections open.
         let concrete = material(UIColor(red: 0.15, green: 0.16, blue: 0.19, alpha: 1), roughness: 0.89)
         let curb = material(UIColor(red: 0.32, green: 0.34, blue: 0.38, alpha: 1), roughness: 0.77)
+        receivers += [concrete, curb]
         for road in stride(from: -450, through: 450, by: 150) {
             for segment in stride(from: -375, through: 375, by: 150) {
                 for side in [-1.0, 1.0] {
@@ -501,6 +559,7 @@ final class DrivingWorld {
         // Foreground foliage and planters add depth, scale and silhouettes.
         let trunks = material(UIColor(red: 0.23, green: 0.17, blue: 0.13, alpha: 1), roughness: 0.95)
         let leafMat = material(UIColor(red: 0.10, green: 0.17, blue: 0.12, alpha: 1), roughness: 0.93)
+        receivers += [trunks, leafMat]
         for road in [-300.0, -150, 0, 150, 300] {
             for segment in [-375.0, -225, -75, 75, 225, 375] {
                 if random(3) == 0 { continue }
@@ -517,8 +576,9 @@ final class DrivingWorld {
             }
         }
 
-        // Keep the original budget of shadowless light pools at spawn.
-        // Only the illumination needs SceneKit nodes, the lamps are instanced.
+        // Preserve the original day and sunset lighting. At night the
+        // spatial grid replaces these approximate spawn-area lights.
+        scene.rootNode.addChildNode(daylightPools)
         for x in [-150, 0, 150] {
             for z in [-150, 0, 150] {
                 for side in [-1, 1] {
@@ -532,7 +592,7 @@ final class DrivingWorld {
                     lamp.attenuationEndDistance = 18
                     lamp.color = UIColor(red: 1, green: 0.80, blue: 0.61, alpha: 1)
                     pool.light = lamp
-                    scene.rootNode.addChildNode(pool)
+                    daylightPools.addChildNode(pool)
                 }
             }
         }
@@ -545,6 +605,7 @@ final class DrivingWorld {
         let glass = material(UIColor(red: 0.12, green: 0.23, blue: 0.30, alpha: 1), roughness: 0.14)
         glass.metalness.contents = 0.16
         let pavement = material(UIColor(red: 0.29, green: 0.29, blue: 0.28, alpha: 1), roughness: 0.88)
+        receivers += [metal, glass, pavement]
         let painted = CityVisuals.roadPaint(.reflector)
         roadSurfaces.append(painted)
         func box(_ width: CGFloat, _ height: CGFloat, _ depth: CGFloat,
@@ -625,7 +686,26 @@ final class DrivingWorld {
             let tier = Float(style.rawValue)
             vehicleVisual.scale = SCNVector3(1 + tier * 0.07, 1 - tier * 0.025, 1 + tier * 0.08)
         }
+        lampState = -1
+        fallbackHeads = nil
+        if !brakeLights.isEmpty {
+            vehicleVisual.enumerateChildNodes { node, _ in
+                if let lamp = node.geometry?.firstMaterial, lamp.name == "fallback-headlights" {
+                    self.fallbackHeads = lamp
+                }
+            }
+        }
+        illuminatePlayer(displayedTimeOfDay == .night)
         tireSpray.attach(to: vehicleVisual)
+    }
+
+    private func illuminatePlayer(_ night: Bool) {
+        city?.lights?.setNight(night, on: paintMaterial)
+        fallbackHeads?.emission.intensity = night ? 10 : 1.4
+        for lamp in brakeLights { lamp.emission.intensity = night ? 6 : 1.4 }
+        if fallbackHeads != nil {
+            for node in vehicleVisual.childNodes where node.light != nil { node.isHidden = night }
+        }
     }
 
     private func makeGhost() {

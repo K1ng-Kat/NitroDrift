@@ -18,6 +18,7 @@ enum VehicleArt {
         let steel = VehicleFinish.material(.steel)
         let rubber = VehicleFinish.material(.tire)
         let headlamp = emissive(UIColor(red: 0.80, green: 0.94, blue: 1, alpha: 1), strength: 1.4)
+        headlamp.name = "fallback-headlights"
         let tailLamp = emissive(UIColor(red: 1, green: 0.06, blue: 0.09, alpha: 1), strength: 1.5)
         let orange = emissive(UIColor(red: 1.0, green: 0.28, blue: 0.04, alpha: 1), strength: 1.3)
 
