@@ -23,52 +23,6 @@ struct GameSceneView: UIViewRepresentable {
         view.rendersContinuously = true
         view.isJitteringEnabled = session.graphicsQuality == .ultra
         view.isPlaying = true
-        #if DEBUG && targetEnvironment(simulator)
-        if ProcessInfo.processInfo.arguments.contains("-ndMaterialViews") {
-            let world = context.coordinator.world
-            let test = GameSession()
-            test.graphicsQuality = .balanced
-            test.weather = .dry
-            test.start(.freeRide)
-            for _ in 0..<36 { world.advance(0.05, session: test) }
-            let probe = SCNNode()
-            probe.camera = SCNCamera()
-            probe.camera?.fieldOfView = 56
-            probe.camera?.zNear = 0.08
-            probe.camera?.zFar = 500
-            let renderer = SCNRenderer(device: view.device, options: nil)
-            renderer.scene = world.scene
-            renderer.autoenablesDefaultLighting = false
-            func capture(_ name: String, _ time: StreetTimeOfDay, _ eye: SCNVector3? = nil,
-                         _ target: SCNVector3 = SCNVector3Zero) {
-                test.timeOfDay = time
-                world.advance(0.016, session: test)
-                if let eye {
-                    probe.position = eye
-                    probe.look(at: target, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
-                    renderer.pointOfView = probe
-                } else {
-                    renderer.pointOfView = world.pointOfView
-                }
-                SCNTransaction.flush()
-                let image = renderer.snapshot(atTime: 2, with: CGSize(width: 1280, height: 640), antialiasingMode: .multisampling2X)
-                let path = URL.documentsDirectory.appending(path: "pbr-" + name + ".png")
-                try? image.pngData()?.write(to: path, options: .atomic)
-            }
-            capture("chase", .sunset)
-            capture("car", .day, SCNVector3(3.65, 1.24, 37.15), SCNVector3(0, 0.65, 35))
-            capture("road", .day, SCNVector3(2.5, 2.45, 33.9), SCNVector3(2.5, 0, 29.8))
-            capture("windows", .night, SCNVector3(9, 6, 38), SCNVector3(19, 7.5, 30))
-            capture("wall", .day, SCNVector3(6, 4, 45), SCNVector3(19, 6.5, 31))
-            test.carStyle = .sport
-            capture("apex", .day, SCNVector3(-3.6, 1.35, 38), SCNVector3(0, 0.6, 35))
-            test.carStyle = .hyper
-            capture("vortex", .sunset, SCNVector3(3.6, 1.35, 38), SCNVector3(0, 0.6, 35))
-            test.carStyle = .street
-            test.weather = .rain
-            capture("wet", .sunset)
-        }
-        #endif
         context.coordinator.start()
         return view
     }
