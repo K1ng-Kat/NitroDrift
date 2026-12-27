@@ -45,7 +45,7 @@ struct GameSceneView: UIViewRepresentable {
                 world.advance(0.016, session: test)
                 if let eye {
                     probe.position = eye
-                    probe.look(at: target)
+                    probe.look(at: target, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
                     renderer.pointOfView = probe
                 } else {
                     renderer.pointOfView = world.pointOfView
@@ -56,10 +56,15 @@ struct GameSceneView: UIViewRepresentable {
                 try? image.pngData()?.write(to: path, options: .atomic)
             }
             capture("chase", .sunset)
-            capture("car", .day, SCNVector3(4.2, 1.22, 37.2), SCNVector3(0, 0.65, 35))
-            capture("road", .day, SCNVector3(2, 2.6, 35), SCNVector3(2.5, 0, 30))
+            capture("car", .day, SCNVector3(3.65, 1.24, 37.15), SCNVector3(0, 0.65, 35))
+            capture("road", .day, SCNVector3(2.5, 2.45, 33.9), SCNVector3(2.5, 0, 29.8))
             capture("windows", .night, SCNVector3(9, 6, 38), SCNVector3(19, 7.5, 30))
             capture("wall", .day, SCNVector3(6, 4, 45), SCNVector3(19, 6.5, 31))
+            test.carStyle = .sport
+            capture("apex", .day, SCNVector3(-3.6, 1.35, 38), SCNVector3(0, 0.6, 35))
+            test.carStyle = .hyper
+            capture("vortex", .sunset, SCNVector3(3.6, 1.35, 38), SCNVector3(0, 0.6, 35))
+            test.carStyle = .street
             test.weather = .rain
             capture("wet", .sunset)
         }

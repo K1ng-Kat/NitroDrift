@@ -38,8 +38,27 @@ enum VehicleFinish {
         // Imported wheels roll about local X, SCNCylinder wheels about Y.
         let axle: Float = surface == .importedTire ? 1 : surface == .tire ? 2 : 0
         SurfaceDetail.apply(to: result, scale: scale, relief: relief, roughness: rough, axle: axle)
+        if surface == .glass {
+            result.shaderModifiers?[.surface]?.append("\n" + glazing)
+        }
         return result
     }
+
+    // Add a soft horizon and skyline to the black glazing. The existing sky
+    // probe has no nearby buildings. Use the reflected world direction and
+    // Schlick's glass Fresnel term so the highlights track the viewing angle.
+    private static let glazing = """
+    float3 ndV = normalize(_surface.view);
+    float3 ndR = (scn_frame.inverseViewTransform * float4(reflect(-ndV, _surface.normal), 0.0)).xyz;
+    float ndEdge = 1.0 - saturate(abs(dot(ndV, _surface.normal)));
+    float ndF = 0.04 + 0.96 * pow(ndEdge, 5.0);
+    float ndSpan = ndR.x * 5.0 + ndR.z * 4.0;
+    float ndRoof = 0.32 + 0.11 * sin(floor(ndSpan) * 8.3);
+    float ndSky = smoothstep(ndRoof - 0.09, ndRoof + 0.09, ndR.y);
+    float ndBand = 1.0 - smoothstep(0.0, 0.072, abs(ndR.y - 0.1));
+    float3 ndProbe = mix(float3(0.046, 0.072, 0.115), float3(0.36, 0.52, 0.73), ndSky);
+    _surface.emission.rgb += (ndProbe + ndBand * 0.09) * ndF;
+    """
 
     static func paint(_ color: UIColor) -> SCNMaterial {
         let m = SCNMaterial()
@@ -77,7 +96,7 @@ enum VehicleFinish {
         paint.normal.intensity = original.normal.intensity
         paint.roughness.contents = original.roughness.contents ?? 0.29
         paint.metalness.contents = original.metalness.contents ?? 0.66
-        paint.setValue(style == .sport ? 2.0 : 1.0, forKey: "ndAtlas")
+        paint.setValue(Float(style.rawValue + 1), forKey: "ndAtlas")
     }
 
     private static let lacquer = """
@@ -88,18 +107,34 @@ enum VehicleFinish {
     \(SurfaceDetail.grain)
     float3 ndBody = (ndChassis * float4(ndPoint, 1.0)).xyz;
     float3 ndSource = _surface.diffuse.rgb;
-    float ndChroma = ndAtlas > 1.5 ? min(ndSource.g, ndSource.b) - ndSource.r
-                                  : ndSource.r - max(ndSource.g, ndSource.b);
+    // Mask the actual paint hues. Amber lenses also have a red bias,
+    // while the Apex has nearly white lights with a slight cyan tint.
+    float ndChroma = ndSource.r - max(ndSource.g, ndSource.b)
+                   - 2.4 * max(0.0, ndSource.g - ndSource.b);
+    if (ndAtlas == 2.0) {
+        ndChroma = min(ndSource.g, ndSource.b) - ndSource.r;
+        ndChroma *= 1.0 - smoothstep(0.23, 0.47, ndSource.r);
+    }
     float ndPanel = ndAtlas < 0.5 ? 1.0 : smoothstep(0.048, 0.135, ndChroma);
+    // Red lenses on these two atlases share the exact pigment of the body.
+    // Bound their housings in the normalized chassis frame (metres).
+    float2 ndLens = float2(abs(ndBody.x), ndBody.y);
+    if (ndAtlas == 1.0 && ndBody.z < -2.13) {
+        float ndRing = min(distance(ndLens, float2(0.464, 0.685)),
+                           distance(ndLens, float2(0.685, 0.685)));
+        ndPanel *= smoothstep(0.078, 0.091, ndRing);
+    }
+    if (ndAtlas == 3.0 && ndBody.z < -2.16 && ndLens.x < 0.64 &&
+        ndLens.y > 0.64 && ndLens.y < 0.78) ndPanel = 0.0;
     float3 ndSpeck = ndParticle(floor(ndBody * 240.0));
     float ndClose = 1.0 - smoothstep(0.003, 0.019, ndFootprint);
     float ndFlake = smoothstep(0.76, 0.99, ndSpeck.x) * ndClose;
     // Mud flecks collect along the rockers, fade upwards and stop at the arches.
     float ndSides = smoothstep(0.59, 0.84, abs(ndBody.x)) * (1.0 - smoothstep(0.95, 1.35, abs(ndBody.z)));
-    float ndSpray = ndParticle(floor(ndBody * float3(17.0, 59.0, 41.0))).y;
-    float ndDust = ndSides * (1.0 - smoothstep(0.29, 0.76, ndBody.y - ndSpray * 0.11));
-    ndDust *= 0.28 + ndSpray * 0.35 + ndSpeck.z * 0.22 * ndClose;
-    float3 ndBase = ndPigment * (0.57 + 0.20 * max(ndSource.r, ndSource.g)) + ndFlake * 0.045;
+    float ndSpray = ndParticle(floor(ndBody * float3(39.0, 138.0, 109.0))).y;
+    float ndDust = ndSides * (1.0 - smoothstep(0.26, 0.66, ndBody.y - ndSpray * 0.088));
+    ndDust *= 0.26 + ndSpray * 0.22 + ndSpeck.z * 0.18 * ndClose;
+    float3 ndBase = ndPigment * (0.47 + 0.18 * max(ndSource.r, ndSource.g)) + ndFlake * 0.045;
     float3 ndDirt = float3(0.105, 0.073, 0.044) * (0.70 + ndSpray * 0.60);
     _surface.diffuse.rgb = mix(ndSource, mix(ndBase, ndDirt, ndDust), ndPanel);
     _surface.roughness = mix(_surface.roughness, mix(0.27 - 0.14 * ndFlake, 0.86, ndDust), ndPanel);
