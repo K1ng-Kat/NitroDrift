@@ -77,20 +77,13 @@ struct GameSceneView: UIViewRepresentable {
             capture("dry", .sunset)
             test.weather = .rain
             test.graphicsQuality = .ultra
+            let reference = ScreenSpaceWater.referenceGrid()
+            world.scene.rootNode.addChildNode(reference)
             main.technique = ScreenSpaceWater.makeTechnique()
             capture("normal", .sunset)
-            main.technique = ScreenSpaceWater.makeTechnique(debug: 1)
+            main.technique = ScreenSpaceWater.makeTechnique(debug: true)
             capture("mask", .sunset)
-            main.technique = ScreenSpaceWater.makeTechnique(debug: 2)
-            capture("ranges", .sunset)
-            test.graphicsQuality = .balanced
-            main.technique = ScreenSpaceWater.makeTechnique(debug: 1)
-            capture("maskB", .sunset)
-            main.technique = ScreenSpaceWater.makeTechnique(debug: 2)
-            capture("rangesB", .sunset)
-            test.graphicsQuality = .ultra
-            main.technique = ScreenSpaceWater.makeTechnique(debug: 3)
-            capture("maskC", .sunset)
+            reference.removeFromParentNode()
             main.technique = nil
             capture("chase", .sunset)
             capture("street", .day, SCNVector3(1.5, 1.3, 34), SCNVector3(9.4, 0.65, 24))
@@ -124,7 +117,11 @@ struct GameSceneView: UIViewRepresentable {
                 }
                 uiView.technique = context.coordinator.refractionTechnique
                 context.coordinator.refractionActive = uiView.technique != nil
+                if context.coordinator.refractionActive {
+                    context.coordinator.world.scene.rootNode.addChildNode(context.coordinator.roadReference)
+                }
             } else {
+                context.coordinator.roadReference.removeFromParentNode()
                 uiView.technique = nil
                 context.coordinator.refractionActive = false
             }
@@ -133,6 +130,7 @@ struct GameSceneView: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: SCNView, coordinator: Coordinator) {
         coordinator.stop()
+        coordinator.roadReference.removeFromParentNode()
         uiView.technique = nil
         uiView.isPlaying = false
     }
@@ -142,6 +140,7 @@ struct GameSceneView: UIViewRepresentable {
         let world = DrivingWorld()
         private let gamepad = RacingGamepad()
         weak var view: SCNView?
+        lazy var roadReference = ScreenSpaceWater.referenceGrid()
         var refractionTechnique: SCNTechnique?
         var refractionActive = false
         private var displayLink: CADisplayLink?
