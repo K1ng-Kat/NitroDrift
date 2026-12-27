@@ -23,25 +23,6 @@ struct GameSceneView: UIViewRepresentable {
         view.rendersContinuously = true
         view.isJitteringEnabled = session.graphicsQuality == .ultra
         view.isPlaying = true
-        #if DEBUG && targetEnvironment(simulator)
-        // Isolate the native 3D pass from the simulator's startup animation.
-        if ProcessInfo.processInfo.arguments.contains("-ndCitySnapshot") {
-            let test = GameSession()
-            test.graphicsQuality = .balanced
-            test.weather = .dry
-            test.start(.freeRide)
-            let world = context.coordinator.world
-            for _ in 0..<36 { world.advance(0.05, session: test) }
-            SCNTransaction.flush()
-            let renderer = SCNRenderer(device: view.device, options: nil)
-            renderer.scene = world.scene
-            renderer.pointOfView = world.pointOfView
-            renderer.autoenablesDefaultLighting = false
-            let url = URL.documentsDirectory.appending(path: "city.png")
-            let shot = renderer.snapshot(atTime: 1.8, with: CGSize(width: 960, height: 480), antialiasingMode: .none)
-            try? shot.pngData()?.write(to: url, options: .atomic)
-        }
-        #endif
         context.coordinator.start()
         return view
     }
