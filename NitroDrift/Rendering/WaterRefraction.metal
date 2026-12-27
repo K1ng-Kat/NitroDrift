@@ -89,12 +89,59 @@ fragment half4 ndWaterRefraction(
 
 fragment half4 ndMaskOnly(
     NDWaterQuadOut in [[stage_in]],
-    texture2d<float, access::sample> colorSampler [[texture(0)]],
+    texture2d<float> colorSampler [[texture(0)]],
     depth2d<float> depthSampler [[texture(1)]],
     constant SCNSceneBuffer& scn_frame [[buffer(0)]])
 {
+    constexpr sampler nearestDepth(coord::normalized, address::clamp_to_edge, filter::nearest);
+    float z = depthSampler.sample(nearestDepth, in.uv);
     float3 surface = ndWetPosition(in.uv, depthSampler, scn_frame);
     float4 color = colorSampler.sample(ndScreenSampler, in.uv);
+    if (in.uv.x < 0.04) return half4(float4(abs(scn_frame.inverseViewTransform[3].xyz) / float3(1,4,50),1));
+    if (in.uv.x < 0.08) return half4(float4(abs(float3(scn_frame.projectionTransform[0].x,scn_frame.projectionTransform[1].y,scn_frame.projectionTransform[3].z)) / float3(2,3,0.2),1));
     if (ndRoadPixel(surface)) return half4(0,1,0,1);
-    return half4(color * 0.4);
+    return half4(half(min(z,1.0-z)*34.0), half(saturate(abs(surface.y)*0.22)), half(z*0.8 + 0.09 * color.b),1);
+}
+
+fragment half4 ndDepthRanges(
+    NDWaterQuadOut in [[stage_in]],
+    texture2d<float> colorSampler [[texture(0)]],
+    depth2d<float> depthSampler [[texture(1)]],
+    constant SCNSceneBuffer& scn_frame [[buffer(0)]])
+{
+    constexpr sampler nearestDepth(coord::normalized, address::clamp_to_edge, filter::nearest);
+    float z = depthSampler.sample(nearestDepth, in.uv);
+    float4 clip = float4(in.uv * float2(2,-2) + float2(-1,1), z, 1);
+    float4 color = colorSampler.sample(ndScreenSampler, in.uv);
+    float4x4 vp=scn_frame.inverseViewProjectionTransform;
+    for(int i=0;i<5;i++){
+        clip.z = i==0? z:i==1? z*2.0-1.0:i==2? 1.0-z:i==3? 1.0-2.0*z: z*0.5+0.5;
+        float4 p=vp*clip;
+        if(ndRoadPixel(p.xyz/p.w))return i==0?half4(0,1,0,1):i==1?half4(1,0,0,1):i==2?half4(0,0,1,1):i==3?half4(1,1,0,1):half4(0,1,1,1);
+        p=scn_frame.inverseViewTransform * (scn_frame.inverseProjectionTransform*clip);
+        if(ndRoadPixel(p.xyz/p.w))return half4(1,0,1,1);
+    }
+    return half4(half3(color.rgb*.2),1);
+}
+
+struct NDMaskVertex { float3 position [[attribute(SCNVertexSemanticPosition)]]; };
+struct NDMaskOut { float4 position [[position]]; float3 world; };
+struct NDMaskModel { float4x4 modelTransform; float4x4 modelViewProjectionTransform; };
+vertex NDMaskOut ndVisibleSurface(NDMaskVertex in [[stage_in]], constant NDMaskModel& scn_node [[buffer(1)]]) {
+    float4 p = float4(in.position, 1.0);
+    NDMaskOut out;
+    out.position = scn_node.modelViewProjectionTransform * p;
+    out.world = (scn_node.modelTransform * p).xyz;
+    return out;
+}
+fragment half4 ndMaskFragment(NDMaskOut in [[stage_in]]) {
+    return ndRoadPixel(in.world) ? half4(0,1,0,1): half4(0,0,0,1);
+}
+fragment half4 ndMaskShow(
+    NDWaterQuadOut in [[stage_in]],
+    texture2d<float> colorSampler [[texture(0)]],
+    texture2d<float> maskSampler [[texture(1)]])
+{
+    float4 color = colorSampler.sample(ndScreenSampler, in.uv);
+    return maskSampler.sample(ndScreenSampler, in.uv).g>0.8? half4(0,1,0,1):half4(half3(color.rgb*.2),1);
 }

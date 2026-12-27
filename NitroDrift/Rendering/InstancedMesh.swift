@@ -79,6 +79,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
                                     cylinders: kit.cylinders.count))
             }
         }
+        node.categoryBitMask = 8
         node.name = "generated-city"
         node.boundingBox = (SCNVector3(-465, 0, -465), SCNVector3(465, 166, 465))
         node.castsShadow = false
