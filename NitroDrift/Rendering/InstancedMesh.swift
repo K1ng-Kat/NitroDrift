@@ -99,7 +99,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         guard let encoder = renderer.currentRenderCommandEncoder,
               let matrix = arguments[SCNModelViewProjectionTransform] as? NSValue,
               let state = pipeline(for: renderer.currentRenderPassDescriptor) else { return }
-        var mvp = SCNMatrix4ToMat4(matrix.scnMatrix4Value)
+        var mvp = simd_float4x4(matrix.scnMatrix4Value)
         lock.lock()
         var current = frame
         lock.unlock()
