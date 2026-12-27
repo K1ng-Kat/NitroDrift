@@ -1,0 +1,228 @@
+import UIKit
+import simd
+import SceneKit
+import MetalKit
+
+/// SceneKit doesn't expose an instance count on SCNGeometry. Submit the
+/// shared unit meshes to its active Metal pass, preserving the scene depth.
+final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
+    private struct Vertex {
+        var position: SIMD3<Float>
+        var normal: SIMD3<Float>
+    }
+
+    private struct Block {
+        let center: SIMD2<Float>
+        let parts: MTLBuffer
+        let boxes: Int
+        let details: Int
+        let cylinders: Int
+    }
+
+    private struct Frame {
+        var camera: SIMD2<Float> = [3.5, 47]
+        var lighting: SIMD4<Float> = [1, 0, 2, 0] // time of day, horizontal/vertical lens, rain
+    }
+
+    private struct Pass: Hashable {
+        let colors: [MTLPixelFormat]
+        let depth: MTLPixelFormat
+        let stencil: MTLPixelFormat
+        let samples: Int
+    }
+
+    private let node = SCNNode()
+    private let device: MTLDevice
+    private let library: MTLLibrary
+    private let vertices: MTLBuffer
+    private let boxCount: Int
+    private let cylinderCount: Int
+    private let signs: MTLTexture
+    private let depth: MTLDepthStencilState
+    private let reverseDepth: MTLDepthStencilState
+    private var blocks: [Block] = []
+    private var pipelines: [Pass: MTLRenderPipelineState] = [:]
+    private let lock = NSLock()
+    private var frame = Frame()
+
+    init?(scene: SCNScene, buildings: Bool) {
+        guard let gpu = MTLCreateSystemDefaultDevice(),
+              let shaders = gpu.makeDefaultLibrary(),
+              let labels = Self.signAtlas(gpu) else { return nil }
+        device = gpu
+        library = shaders
+        signs = labels
+        let desc = MTLDepthStencilDescriptor()
+        desc.isDepthWriteEnabled = true
+        desc.depthCompareFunction = .lessEqual
+        guard let forward = gpu.makeDepthStencilState(descriptor: desc) else { return nil }
+        desc.depthCompareFunction = .greaterEqual
+        guard let reverse = gpu.makeDepthStencilState(descriptor: desc) else { return nil }
+        depth = forward
+        reverseDepth = reverse
+
+        let box = Self.prism(sides: 4)
+        let cylinder = Self.prism(sides: 12)
+        boxCount = box.count
+        cylinderCount = cylinder.count
+        guard let geometry = Self.buffer(box + cylinder, on: gpu) else { return nil }
+        vertices = geometry
+        super.init()
+
+        for x in stride(from: -375, through: 375, by: 150) {
+            for z in stride(from: -375, through: 375, by: 150) {
+                let kit = CityArchitecture(x: x, z: z, buildings: buildings)
+                let parts = kit.boxes + kit.details + kit.cylinders
+                guard let buffer = Self.buffer(parts, on: gpu) else { return nil }
+                blocks.append(Block(center: [Float(x), Float(z)], parts: buffer,
+                                    boxes: kit.boxes.count, details: kit.details.count,
+                                    cylinders: kit.cylinders.count))
+            }
+        }
+        node.name = "generated-city"
+        node.boundingBox = (SCNVector3(-465, 0, -465), SCNVector3(465, 166, 465))
+        node.castsShadow = false
+        node.rendererDelegate = self
+        scene.rootNode.addChildNode(node)
+    }
+
+    deinit { node.rendererDelegate = nil }
+
+    func update(camera: SCNVector3, time: StreetTimeOfDay, wet: Bool, signals: SIMD2<Float>) {
+        let mode: Float = time == .day ? 0 : time == .sunset ? 1 : 2
+        lock.lock()
+        frame = Frame(camera: [camera.x, camera.z], lighting: [mode, signals.x, signals.y, wet ? 1 : 0])
+        lock.unlock()
+    }
+
+    func renderNode(_ node: SCNNode, renderer: SCNRenderer, arguments: [String: Any]) {
+        guard let encoder = renderer.currentRenderCommandEncoder,
+              let matrix = arguments[SCNModelViewProjectionTransform] as? NSValue,
+              let state = pipeline(for: renderer.currentRenderPassDescriptor) else { return }
+        var mvp = SCNMatrix4ToMat4(matrix.scnMatrix4Value)
+        lock.lock()
+        var current = frame
+        lock.unlock()
+        encoder.setRenderPipelineState(state)
+        encoder.setDepthStencilState(renderer.usesReverseZ ? reverseDepth : depth)
+        encoder.setCullMode(.none)
+        encoder.setVertexBuffer(vertices, offset: 0, index: 0)
+        encoder.setVertexBytes(&mvp, length: MemoryLayout<simd_float4x4>.stride, index: 2)
+        encoder.setFragmentBytes(&current.lighting, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
+        encoder.setFragmentTexture(signs, index: 0)
+
+        // Conservative clip-space bounds include overhanging cables, the
+        // tallest possible antenna and the reflected view on wet asphalt.
+        let extent = simd_abs(mvp.columns.0) * 89 + simd_abs(mvp.columns.1) * 83
+            + simd_abs(mvp.columns.2) * 89
+        for block in blocks {
+            let delta = simd_max(simd_abs(current.camera - block.center) - 75, .zero)
+            let distance = simd_length_squared(delta)
+            let range: Float = current.lighting.w > 0 ? 235 : 315
+            guard distance < range * range else { continue }
+            let center = mvp * SIMD4<Float>(block.center.x, 83, block.center.y, 1)
+            let w = center.w + extent.w
+            guard w > 0, abs(center.x) <= w + extent.x, abs(center.y) <= w + extent.y else { continue }
+
+            // The near-only trim follows the structural boxes in the same
+            // immutable instance buffer. No part allocation during driving.
+            encoder.setVertexBuffer(block.parts, offset: 0, index: 1)
+            let count = block.boxes + (distance < 120 * 120 ? block.details : 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: boxCount,
+                                   instanceCount: count)
+            let offset = (block.boxes + block.details) * MemoryLayout<CityPart>.stride
+            encoder.setVertexBufferOffset(offset, index: 1)
+            encoder.drawPrimitives(type: .triangle, vertexStart: boxCount, vertexCount: cylinderCount,
+                                   instanceCount: block.cylinders)
+        }
+    }
+
+    // HDR, MSAA and the rain technique can all change the active attachments.
+    private func pipeline(for pass: MTLRenderPassDescriptor?) -> MTLRenderPipelineState? {
+        guard let pass, let color = pass.colorAttachments[0].texture else { return nil }
+        let key = Pass(colors: (0..<8).map { pass.colorAttachments[$0].texture?.pixelFormat ?? .invalid },
+                       depth: pass.depthAttachment.texture?.pixelFormat ?? .invalid,
+                       stencil: pass.stencilAttachment.texture?.pixelFormat ?? .invalid,
+                       samples: color.sampleCount)
+        lock.lock()
+        defer { lock.unlock() }
+        if let cached = pipelines[key] { return cached }
+        let desc = MTLRenderPipelineDescriptor()
+        desc.vertexFunction = library.makeFunction(name: "ndCityVertex")
+        desc.fragmentFunction = library.makeFunction(name: "ndCityFragment")
+        for (index, format) in key.colors.enumerated() where format != .invalid {
+            desc.colorAttachments[index].pixelFormat = format
+            if index > 0 { desc.colorAttachments[index].writeMask = [] }
+        }
+        desc.depthAttachmentPixelFormat = key.depth
+        desc.stencilAttachmentPixelFormat = key.stencil
+        desc.rasterSampleCount = key.samples
+        do {
+            let state = try device.makeRenderPipelineState(descriptor: desc)
+            pipelines[key] = state
+            return state
+        } catch {
+            NSLog("NitroDrift city pipeline: %@", error.localizedDescription)
+            return nil
+        }
+    }
+
+    private static func buffer<T>(_ items: [T], on device: MTLDevice) -> MTLBuffer? {
+        items.withUnsafeBytes { bytes in
+            guard let ptr = bytes.baseAddress else { return nil }
+            return device.makeBuffer(bytes: ptr, length: bytes.count, options: .storageModeShared)
+        }
+    }
+
+    private static func prism(sides: Int) -> [Vertex] {
+        var result: [Vertex] = []
+        let up = SIMD3<Float>(0, 1, 0)
+        func rim(_ i: Int) -> SIMD3<Float> {
+            let angle = (Float(i) + 0.5) * 2 * .pi / Float(sides)
+            let radius: Float = sides == 4 ? sqrt(0.5) : 0.5
+            return SIMD3<Float>(sin(angle), 0, cos(angle)) * radius
+        }
+        for i in 0..<sides {
+            let a = rim(i), b = rim(i + 1)
+            let normal = simd_normalize(a + b)
+            let top = up * 0.5
+            for p in [a - top, b - top, b + top, a - top, b + top, a + top] {
+                result.append(Vertex(position: p, normal: normal))
+            }
+            for p in [top, a + top, b + top] {
+                result.append(Vertex(position: p, normal: up))
+            }
+            for p in [-top, b - top, a - top] {
+                result.append(Vertex(position: p, normal: -up))
+            }
+        }
+        return result
+    }
+
+    private static func signAtlas(_ gpu: MTLDevice) -> MTLTexture? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let size = CGSize(width: 512, height: 64 * CityArchitecture.signs.count)
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.black.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            for (i, name) in CityArchitecture.signs.enumerated() {
+                let label = NSAttributedString(string: name, attributes: [
+                    .font: UIFont.systemFont(ofSize: 65, weight: .black), .foregroundColor: UIColor.white
+                ])
+                let bounds = label.size()
+                let cg = context.cgContext
+                cg.saveGState()
+                cg.translateBy(x: 26, y: CGFloat(i * 64) + (64 - bounds.height) / 2)
+                cg.scaleBy(x: 460 / bounds.width, y: 1)
+                label.draw(at: .zero)
+                cg.restoreGState()
+            }
+        }
+        guard let cg = image.cgImage else { return nil }
+        return try? MTKTextureLoader(device: gpu).newTexture(cgImage: cg, options: [
+            .SRGB: false, .generateMipmaps: true, .origin: MTKTextureLoader.Origin.topLeft
+        ])
+    }
+}

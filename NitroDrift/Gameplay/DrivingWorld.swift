@@ -41,19 +41,15 @@ final class DrivingWorld {
     private var directionalLight: SCNLight?
     private var ambientLight: SCNLight?
     private var displayedTimeOfDay: StreetTimeOfDay?
-    private var usingAuthoredCity = false
+    private var city: InstancedMesh?
     private let cinematicDetails = SCNNode()
     private var cinematicFixtures: [SCNNode] = []
-    private let distantCity = SCNNode()
 
     init() {
         createEnvironment()
         cinematicDetails.name = "cinematic-streetscape"
         scene.rootNode.addChildNode(cinematicDetails)
         buildCinematicDetails()
-        distantCity.name = "distant-skyline"
-        scene.rootNode.addChildNode(distantCity)
-        buildDistantSkyline()
         createCar()
         createCamera()
         makeGhost()
@@ -128,6 +124,8 @@ final class DrivingWorld {
             rivalGhost.isHidden = true
         }
         updateCamera(delta, session: session)
+        city?.update(camera: camera.position, time: session.timeOfDay,
+                     wet: session.weather == .rain, signals: streets.citySignals.lenses)
     }
 
     private func configureTimeOfDay(_ mode: StreetTimeOfDay) {
@@ -162,9 +160,6 @@ final class DrivingWorld {
             scene.fogColor = UIColor(red: 0.02, green: 0.03, blue: 0.065, alpha: 1)
             camera.camera?.exposureOffset = -0.50
         }
-        // Windows are no longer fully lit at noon; night façades become alive.
-        let emission: CGFloat = mode == .day ? 0.08 : mode == .sunset ? 0.22 : 0.55
-        for style in CityArchitecture.presets { style.walls.emission.intensity = emission }
     }
 
     private func configureGraphics(_ quality: GraphicsQuality) {
@@ -186,7 +181,6 @@ final class DrivingWorld {
         directionalLight?.orthographicScale = 120
         directionalLight?.zFar = 260
         cinematicDetails.isHidden = quality == .balanced
-        distantCity.isHidden = quality == .balanced
         for fixture in cinematicFixtures { fixture.isHidden = !ultra }
     }
 
@@ -490,73 +484,15 @@ final class DrivingWorld {
             }
         }
 
-        var seed: UInt64 = 0xDA71F7
+        let authored = AuthoredCity.install(in: scene)
+        city = InstancedMesh(scene: scene, buildings: !authored)
+
+        // Keep the existing tree positions independent of the new building seed.
+        var seed: UInt64 = authored ? 0x7d1c3062bd66c4b7 : 0xadcbbcdce1bb1617
         func random(_ maximum: Int) -> Int {
             seed = 2862933555777941757 &* seed &+ 3037000493
             return Int((seed >> 33) % UInt64(max(1, maximum)))
         }
-
-        let concreteTrim = material(UIColor(red: 0.12, green: 0.14, blue: 0.16, alpha: 1), roughness: 0.48)
-        let entryGlass = material(UIColor(red: 0.045, green: 0.10, blue: 0.15, alpha: 1), roughness: 0.10)
-        entryGlass.metalness.contents = 0.22
-        let warmLight = glowMaterial(UIColor(red: 1.0, green: 0.74, blue: 0.43, alpha: 1), intensity: 0.85)
-
-        // Install the authored tile BEFORE procedural construction, so it truly replaces it.
-        usingAuthoredCity = AuthoredCity.install(in: scene)
-
-        for xCell in [-375.0, -225, -75, 75, 225, 375] {
-            for zCell in [-375.0, -225, -75, 75, 225, 375] {
-                for offsetX in [-26.0, 26.0] {
-                    for offsetZ in [-26.0, 26.0] {
-                        let x = xCell + offsetX
-                        let z = zCell + offsetZ
-                        let width = Double(30 + random(12))
-                        let depth = Double(29 + random(12))
-                        let height = Double(22 + random(66))
-                        let style = random(6)
-                        let building = CityArchitecture.building(
-                            width: CGFloat(width), height: CGFloat(height),
-                            depth: CGFloat(depth), index: style)
-                        building.position = SCNVector3(Float(x), Float(height / 2), Float(z))
-                        if !usingAuthoredCity { scene.rootNode.addChildNode(building) }
-
-                        if usingAuthoredCity { continue }
-                        // Ground-floor glass frontage, with believable
-                        // night-lit interiors instead of vertical neon tubes.
-                        let entranceSide = (x > 0 ? -1.0 : 1.0)
-                        addBox(width: width - 3.2, height: 4.0, length: 0.13,
-                               at: SCNVector3(Float(x), 2.2,
-                                              Float(z + entranceSide * (depth / 2 + 0.07))),
-                               material: entryGlass)
-                        addBox(width: width - 3.8, height: 0.17, length: 0.14,
-                               at: SCNVector3(Float(x), 4.23,
-                                              Float(z + entranceSide * (depth / 2 + 0.15))),
-                               material: warmLight)
-                        // Perimeter parapet and occasional building services.
-                        addBox(width: width - 0.4, height: 0.46, length: depth - 0.4,
-                               at: SCNVector3(Float(x), Float(height + 0.22), Float(z)),
-                               material: concreteTrim)
-                        if random(3) == 0 {
-                            addBox(width: 5.4, height: 2.0, length: 5.9,
-                                   at: SCNVector3(Float(x + 3), Float(height + 1.3),
-                                                  Float(z - 3.8)), material: concreteTrim)
-                        }
-                        // Narrow architectural fins emphasize realistic scale
-                        // without painting every edge neon cyan and magenta.
-                        if random(4) == 0 {
-                            let accent = CityArchitecture.presets[style].accent
-                            addBox(width: width * 0.25, height: 0.11, length: 0.18,
-                                   at: SCNVector3(Float(x), Float(height * 0.57),
-                                                  Float(z + entranceSide * (depth / 2 + 0.10))),
-                                   material: accent)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Author-supplied CityBlock.usdz replaces blocky building silhouettes
-        // without touching the collision grid or the mobile driving controls.
 
         // Foreground foliage and planters add depth, scale and silhouettes.
         let trunks = material(UIColor(red: 0.23, green: 0.17, blue: 0.13, alpha: 1), roughness: 0.95)
@@ -577,70 +513,24 @@ final class DrivingWorld {
             }
         }
 
-        addDistrictSign("NITRO", x: -54, y: 31, z: -47, color: .cyan)
-        addDistrictSign("MIDTOWN", x: 95, y: 37, z: -190,
-                        color: UIColor(red: 0.99, green: 0.28, blue: 0.56, alpha: 1))
-        addDistrictSign("RACING", x: -205, y: 48, z: 102,
-                        color: UIColor(red: 0.32, green: 0.78, blue: 1, alpha: 1))
-
-        for x in [-450, -300, -150, 0, 150, 300, 450] {
-            for z in [-450, -300, -150, 0, 150, 300, 450] {
-                addStreetLight(x: Double(x) + 14.5, z: Double(z) + 14.5)
-                addStreetLight(x: Double(x) - 14.5, z: Double(z) - 14.5)
+        // Keep the original budget of shadowless light pools at spawn.
+        // Only the illumination needs SceneKit nodes, the lamps are instanced.
+        for x in [-150, 0, 150] {
+            for z in [-150, 0, 150] {
+                for side in [-1, 1] {
+                    let pool = SCNNode()
+                    pool.position = SCNVector3(Float(x + side * 10), 7.95, Float(z + side * 39))
+                    let lamp = SCNLight()
+                    lamp.type = .omni
+                    lamp.intensity = 530
+                    lamp.castsShadow = false
+                    lamp.attenuationStartDistance = 2
+                    lamp.attenuationEndDistance = 18
+                    lamp.color = UIColor(red: 1, green: 0.80, blue: 0.61, alpha: 1)
+                    pool.light = lamp
+                    scene.rootNode.addChildNode(pool)
+                }
             }
-        }
-    }
-
-    private func addDistrictSign(_ title: String, x: Float, y: Float, z: Float, color: UIColor) {
-        let geometry = SCNText(string: title, extrusionDepth: 0.12)
-        geometry.font = UIFont.systemFont(ofSize: 7, weight: .black)
-        geometry.flatness = 0.30
-        geometry.firstMaterial = glowMaterial(color, intensity: 2.0)
-        let sign = SCNNode(geometry: geometry)
-        sign.position = SCNVector3(x,y,z)
-        sign.scale = SCNVector3(0.8,0.8,0.8)
-        scene.rootNode.addChildNode(sign)
-    }
-
-    private func addStreetLight(x: Double, z: Double) {
-        let steel = material(UIColor(red: 0.25, green: 0.27, blue: 0.28, alpha: 1), roughness: 0.38)
-        steel.metalness.contents = 0.75
-        let steelFrame = SCNNode(geometry: SCNCylinder(radius: 0.11, height: 7.6))
-        steelFrame.geometry?.firstMaterial = steel
-        steelFrame.position = SCNVector3(Float(x), 3.8, Float(z))
-        scene.rootNode.addChildNode(steelFrame)
-
-        // Road-facing arm and downlight give a recognizable lamp silhouette.
-        let arm = SCNNode(geometry: SCNBox(width: 0.16, height: 0.11,
-                                           length: 2.6, chamferRadius: 0.035))
-        arm.geometry?.firstMaterial = steel
-        arm.position = SCNVector3(Float(x), 7.52, Float(z - 1.20))
-        scene.rootNode.addChildNode(arm)
-
-        let housing = SCNNode(geometry: SCNBox(width: 0.66, height: 0.20,
-                                               length: 0.90, chamferRadius: 0.09))
-        housing.geometry?.firstMaterial = steel
-        housing.position = SCNVector3(Float(x), 7.42, Float(z - 2.52))
-        scene.rootNode.addChildNode(housing)
-
-        let diffuser = SCNNode(geometry: SCNBox(width: 0.56, height: 0.036,
-                                                length: 0.72, chamferRadius: 0.025))
-        diffuser.geometry?.firstMaterial = glowMaterial(
-            UIColor(red: 1.0, green: 0.84, blue: 0.60, alpha: 1), intensity: 1.65)
-        diffuser.position = SCNVector3(Float(x), 7.29, Float(z - 2.52))
-        scene.rootNode.addChildNode(diffuser)
-
-        // Shadowless road-light pools only near the starting neighborhood.
-        // The other streetlights have emissive diffusers but no GPU light.
-        if abs(x) < 200 && abs(z) < 200 {
-            let lamp = SCNLight()
-            lamp.type = .omni
-            lamp.intensity = 530
-            lamp.castsShadow = false
-            lamp.attenuationStartDistance = 2
-            lamp.attenuationEndDistance = 18
-            lamp.color = UIColor(red: 1, green: 0.80, blue: 0.61, alpha: 1)
-            diffuser.light = lamp
         }
     }
 
@@ -685,41 +575,6 @@ final class DrivingWorld {
                 // Painted lane-side reflector at each block approach.
                 box(0.12, 0.012, 1.4, Float(road) + 10.6, 0.082,
                     z + 14, painted)
-            }
-        }
-    }
-
-    private func buildDistantSkyline() {
-        // Distant skyline silhouettes add depth beyond the drivable grid.
-        // Shared meshes/materials keep the extra draw cost bounded.
-        let silhouettes: [SCNMaterial] = (0..<4).map { index in
-            let mat = material(UIColor(red: 0.10 + CGFloat(index) * 0.018,
-                                       green: 0.13 + CGFloat(index) * 0.018,
-                                       blue: 0.18 + CGFloat(index) * 0.018,
-                                       alpha: 1), roughness: 0.85)
-            mat.lightingModel = .physicallyBased
-            return mat
-        }
-        var seed: UInt64 = 0x71D1F7
-        func next(_ limit: Int) -> Int {
-            seed = 2862933555777941757 &* seed &+ 3037000493
-            return Int((seed >> 33) % UInt64(limit))
-        }
-        for side in 0..<4 {
-            for index in 0..<34 {
-                let height = CGFloat(35 + next(95))
-                let width = CGFloat(14 + next(24))
-                let depth = CGFloat(17 + next(25))
-                let mesh = SCNBox(width: width, height: height, length: depth, chamferRadius: 0.3)
-                mesh.firstMaterial = silhouettes[next(silhouettes.count)]
-                let node = SCNNode(geometry: mesh)
-                let axis = Float(-510 + index * 31)
-                let edge: Float = side.isMultiple(of: 2) ? -565 : 565
-                node.position = side < 2
-                    ? SCNVector3(axis, Float(height / 2), edge)
-                    : SCNVector3(edge, Float(height / 2), axis)
-                node.castsShadow = false
-                distantCity.addChildNode(node)
             }
         }
     }

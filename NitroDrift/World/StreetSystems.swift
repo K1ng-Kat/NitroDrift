@@ -33,11 +33,10 @@ final class StreetSystems {
     private var coolDown = 0.0
     private var tickTime = 0.0
     private var signalTime = 0.0
-    private var citySignals: CitySignals
+    let citySignals = CitySignals()
 
     init(scene: SCNScene) {
         self.scene = scene
-        citySignals = CitySignals(scene: scene)
         generateTraffic()
         makeGates()
     }
