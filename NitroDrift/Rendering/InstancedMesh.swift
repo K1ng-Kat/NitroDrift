@@ -99,7 +99,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         guard let encoder = renderer.currentRenderCommandEncoder,
               let matrix = arguments[SCNModelViewProjectionTransform] as? NSValue,
               let state = pipeline(for: renderer.currentRenderPassDescriptor) else { return }
-        var mvp = simd_float4x4(matrix.scnMatrix4Value)
+        let mvp = simd_float4x4(matrix.scnMatrix4Value)
         lock.lock()
         var current = frame
         lock.unlock()
@@ -107,7 +107,6 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         encoder.setDepthStencilState(renderer.usesReverseZ ? reverseDepth : depth)
         encoder.setCullMode(.none)
         encoder.setVertexBuffer(vertices, offset: 0, index: 0)
-        encoder.setVertexBytes(&mvp, length: MemoryLayout<simd_float4x4>.stride, index: 2)
         encoder.setFragmentBytes(&current.lighting, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setFragmentTexture(signs, index: 0)
 
@@ -123,6 +122,12 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             let center = mvp * SIMD4<Float>(block.center.x, 83, block.center.y, 1)
             let w = center.w + extent.w
             guard w > 0, abs(center.x) <= w + extent.x, abs(center.y) <= w + extent.y else { continue }
+
+            // Parts are block-local. Translate the origin once for both
+            // draws, using the same world coordinates as the bounds above.
+            var blockMVP = mvp
+            blockMVP.columns.3 = mvp * SIMD4<Float>(block.center.x, 0, block.center.y, 1)
+            encoder.setVertexBytes(&blockMVP, length: MemoryLayout<simd_float4x4>.stride, index: 2)
 
             // The near-only trim follows the structural boxes in the same
             // immutable instance buffer. No part allocation during driving.
