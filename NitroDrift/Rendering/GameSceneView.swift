@@ -76,14 +76,17 @@ struct GameSceneView: UIViewRepresentable {
             }
             capture("dry", .sunset)
             test.weather = .rain
+            test.graphicsQuality = .ultra
+            main.technique = ScreenSpaceWater.makeTechnique()
+            capture("normal", .sunset)
+            main.technique = ScreenSpaceWater.makeTechnique(debug: true)
+            capture("mask", .sunset)
+            main.technique = nil
             capture("chase", .sunset)
             capture("street", .day, SCNVector3(1.5, 1.3, 34), SCNVector3(9.4, 0.65, 24))
+            test.graphicsQuality = .balanced
             capture("rings", .day, SCNVector3(2, 1.3, 32), SCNVector3(3, 0, 30.2), at: 2.12)
-            capture("rings2", .day, SCNVector3(2, 1.3, 32), SCNVector3(3, 0, 30.2), at: 2.31)
-            capture("night", .night, SCNVector3(1, 1.15, 33), SCNVector3(-7, 0.7, 23), at: 2.4)
-            capture("turn", .sunset, SCNVector3(22, 1.8, 1), SCNVector3(41, 1, 4), at: 2.6, size: CGSize(width: 1100, height: 700))
-            test.graphicsQuality = .cinematic
-            capture("cinema", .sunset, at: 2.7)
+            capture("night", .night, SCNVector3(18, 1.4, -2), SCNVector3(31, 0.7, -8), at: 2.4)
             test.weather = .dry
             capture("back", .sunset, at: 2.9)
         }

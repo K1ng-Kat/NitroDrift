@@ -5,7 +5,7 @@ import simd
 /// One render-only pass for the whole road grid. Use the view's Metal queue
 /// so its material samples and our writes to the texture remain ordered.
 final class PlanarRoadReflection {
-    static let receiver = 2
+    static let mainViewOnly = 2
     // North/south and east/west road tops are at 0.065 and 0.070 m.
     static let height: Float = 0.0675
 
@@ -22,7 +22,7 @@ final class PlanarRoadReflection {
         renderer.scene = scene
         renderer.autoenablesDefaultLighting = false
         // Only include the world, traffic and cars. Never draw the road into
-        // its own texture, or admit the ground, water masks or rain particles.
+        // its own texture, or admit the ground, decals or rain particles.
         lens.categoryBitMask = 1
         eye.camera = lens
         renderer.pointOfView = eye
@@ -54,9 +54,9 @@ final class PlanarRoadReflection {
         let width = Int(pixels.width) / 2, height = Int(pixels.height) / 2
         let existing = pass.colorAttachments[0].texture
         let resize = existing?.width != width || existing?.height != height
+        guard let commands = queue.makeCommandBuffer() else { return }
         if resize && !allocate(width: width, height: height) { return }
-        guard let image = pass.colorAttachments[0].texture,
-              let commands = queue.makeCommandBuffer() else { return }
+        guard let image = pass.colorAttachments[0].texture else { return }
 
         // Reflect the position and all three axes across the road. Reversing
         // local up restores handedness. The shader undoes this vertical flip.

@@ -27,7 +27,7 @@ final class TireSpray {
             emitter.loops = true
             let tip = SCNNode()
             tip.position = SCNVector3(side * 0.90, 0.24, 1.62)
-            tip.categoryBitMask = PlanarRoadReflection.receiver
+            tip.categoryBitMask = PlanarRoadReflection.mainViewOnly
             tip.addParticleSystem(emitter)
             nodes.append(tip)
             emitters.append(emitter)

@@ -72,7 +72,7 @@ final class DrivingWorld {
             configureGraphics(session.graphicsQuality)
             let wet = session.weather == .rain
             weatherFX.configure(wet: wet, quality: session.graphicsQuality)
-            if !wet {
+            if !wet, mirror != nil {
                 mirror = nil
                 for surface in roadSurfaces { CityVisuals.setReflection(nil, on: surface) }
             }
@@ -82,7 +82,7 @@ final class DrivingWorld {
         if displayedTimeOfDay != session.timeOfDay {
             configureTimeOfDay(session.timeOfDay)
         }
-        weatherFX.update(x: positionX, z: positionZ, refraction: session.screenRefractionEnabled)
+        weatherFX.update(x: positionX, z: positionZ)
 
         if lastResetToken != session.resetToken {
             lastResetToken = session.resetToken
@@ -425,7 +425,7 @@ final class DrivingWorld {
         ground.reflectivity = 0
         ground.firstMaterial = material(UIColor(red: 0.034, green: 0.043, blue: 0.071, alpha: 1), roughness: 0.85)
         let groundNode = SCNNode(geometry: ground)
-        groundNode.categoryBitMask = PlanarRoadReflection.receiver
+        groundNode.categoryBitMask = PlanarRoadReflection.mainViewOnly
         groundNode.position.y = -0.08
         scene.rootNode.addChildNode(groundNode)
 
@@ -555,7 +555,7 @@ final class DrivingWorld {
             let node = SCNNode(geometry: geometry)
             node.position = SCNVector3(x, y, z)
             node.castsShadow = false
-            if surface === painted { node.categoryBitMask = PlanarRoadReflection.receiver }
+            if surface === painted { node.categoryBitMask = PlanarRoadReflection.mainViewOnly }
             cinematicDetails.addChildNode(node)
         }
         // Roadside objects stay beyond the 12m road half-width and cannot
@@ -688,7 +688,7 @@ final class DrivingWorld {
         let node = SCNNode(geometry: geo)
         node.position = position
         if roadSurfaces.contains(where: { $0 === material }) {
-            node.categoryBitMask = PlanarRoadReflection.receiver
+            node.categoryBitMask = PlanarRoadReflection.mainViewOnly
         }
         scene.rootNode.addChildNode(node)
     }
