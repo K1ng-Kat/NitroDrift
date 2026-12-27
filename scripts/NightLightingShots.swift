@@ -31,7 +31,15 @@ enum NightLightingShots {
             let night = test.timeOfDay == .night
             let refract = test.weather == .rain && test.graphicsQuality == .ultra && test.screenRefractionEnabled
             if refract { world.scene.rootNode.addChildNode(grid) }
-            main.technique = ScreenSpaceWater.makeTechnique(night: night && glow, refraction: refract)
+            main.technique = refract ? ScreenSpaceWater.makeTechnique(night: night) : nil
+            probe.camera?.wantsHDR = world.pointOfView.camera?.wantsHDR ?? false
+            probe.camera?.wantsExposureAdaptation = false
+            probe.camera?.exposureOffset = world.pointOfView.camera?.exposureOffset ?? 0
+            probe.camera?.bloomThreshold = world.pointOfView.camera?.bloomThreshold ?? 1.75
+            probe.camera?.bloomIntensity = world.pointOfView.camera?.bloomIntensity ?? 0
+            probe.camera?.bloomBlurRadius = 8
+            let saved = main.pointOfView?.camera?.bloomIntensity ?? 0
+            if !glow { main.pointOfView?.camera?.bloomIntensity = 0 }
             SCNTransaction.flush()
             if let queue = main.commandQueue {
                 if night { world.uploadVehicleLights(queue: queue) }
@@ -43,6 +51,7 @@ enum NightLightingShots {
             let image = main.snapshot(atTime: 2.0, with: size, antialiasingMode: .multisampling2X)
             let path = URL.documentsDirectory.appending(path: "pbr-" + name + ".png")
             try? image.pngData()?.write(to: path, options: .atomic)
+            if !glow { main.pointOfView?.camera?.bloomIntensity = saved }
             if refract { grid.removeFromParentNode() }
         }
         take("dry")

@@ -87,7 +87,12 @@ enum SculptedCarShell {
         let faces = SCNGeometryElement(data: bytes, primitiveType: .triangles,
                                        primitiveCount: indices.count / 3,
                                        bytesPerIndex: MemoryLayout<Int32>.size)
-        let geometry = SCNGeometry(sources: [source, normalSource], elements: [faces])
+        // SceneKit requires a texture-coordinate stream for materials
+        // with texture inputs, including the world-space light grids.
+        let uv = SCNGeometrySource(textureCoordinates: positions.map {
+            CGPoint(x: CGFloat($0.x / 2.4 + 0.5), y: CGFloat($0.z / 4.8 + 0.5))
+        })
+        let geometry = SCNGeometry(sources: [source, normalSource, uv], elements: [faces])
         geometry.materials = [paint]
         let node = SCNNode(geometry: geometry)
         node.name = "sculpted-paint-shell"

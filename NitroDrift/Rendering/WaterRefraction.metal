@@ -146,14 +146,6 @@ half4 ndNightOutput(float4 source, float3 bloom)
     return half4(half3(mapped), half(source.a));
 }
 
-fragment half4 ndNightDry(NDWaterQuadOut in [[stage_in]],
-                          texture2d<float> colorSampler [[texture(0)]],
-                          texture2d<float> bloomSampler [[texture(1)]])
-{
-    return ndNightOutput(colorSampler.sample(ndScreenSampler, in.uv),
-                         bloomSampler.sample(ndScreenSampler, in.uv).rgb);
-}
-
 fragment half4 ndNightWet(NDWaterQuadOut in [[stage_in]],
                           texture2d<float> colorSampler [[texture(0)]],
                           depth2d<float> depthSampler [[texture(1)]],

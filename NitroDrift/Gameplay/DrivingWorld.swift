@@ -15,6 +15,7 @@ final class DrivingWorld {
     private var mirror: PlanarRoadReflection?
     private var receivers: [SCNMaterial] = []
     private var vehicleGrid = VehicleLightGrid()
+    private var refractionBloom = false
     private var lampState: Float = -1
     private var fallbackHeads: SCNMaterial?
     private let daylightPools = SCNNode()
@@ -88,6 +89,11 @@ final class DrivingWorld {
         }
         if displayedTimeOfDay != session.timeOfDay {
             configureTimeOfDay(session.timeOfDay)
+        }
+        let refraction = session.graphicsQuality == .ultra && session.weather == .rain && session.screenRefractionEnabled
+        if refractionBloom != refraction {
+            refractionBloom = refraction
+            configureBloom()
         }
         weatherFX.update(x: positionX, z: positionZ)
 
@@ -214,16 +220,19 @@ final class DrivingWorld {
     }
 
     private func configureBloom() {
-        // At night a single HDR bright pass works with and without refraction.
+        // SceneKit can apply its own bright pass unless the Ultra water
+        // compositor owns the final color target. Never apply both.
+        let night = displayedTimeOfDay == .night
         let dayBloom: CGFloat = currentQuality == .ultra ? 0.34 : currentQuality == .cinematic ? 0.24 : 0
-        camera.camera?.bloomIntensity = displayedTimeOfDay == .night ? 0 : dayBloom
+        camera.camera?.wantsHDR = night || currentQuality != .balanced
+        camera.camera?.bloomThreshold = night ? 1.75 : 1.15
+        camera.camera?.bloomIntensity = night ? (refractionBloom ? 0 : 0.28) : dayBloom
     }
 
     private func configureGraphics(_ quality: GraphicsQuality) {
         currentQuality = quality
         let cinematic = quality != .balanced
         let ultra = quality == .ultra
-        camera.camera?.wantsHDR = cinematic
         configureBloom()
         camera.camera?.vignettingIntensity = cinematic ? 0.26 : 0
         camera.camera?.screenSpaceAmbientOcclusionIntensity = ultra ? 0.47 : cinematic ? 0.32 : 0

@@ -40,15 +40,14 @@ struct GameSceneView: UIViewRepresentable {
         let useRefraction = session.graphicsQuality == .ultra
             && session.weather == .rain
             && session.screenRefractionEnabled
-        // Replace the pass graph only on entering/leaving night or Ultra
-        // refraction. The road depth grid belongs exclusively to the latter.
-        let night = session.timeOfDay == .night
+        // Only Ultra refraction needs a custom bloom pass.
+        let night = useRefraction && session.timeOfDay == .night
         let coordinator = context.coordinator
         if coordinator.nightBloom != night || coordinator.refractionActive != useRefraction {
             if coordinator.refractionActive {
                 coordinator.roadReference.removeFromParentNode()
             }
-            uiView.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: useRefraction)
+            uiView.technique = useRefraction ? ScreenSpaceWater.makeTechnique(night: night) : nil
             coordinator.nightBloom = night
             coordinator.refractionActive = useRefraction && uiView.technique != nil
             if coordinator.refractionActive {

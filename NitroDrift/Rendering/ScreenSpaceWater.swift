@@ -1,8 +1,8 @@
 import SceneKit
 import UIKit
 
-/// Share one main scene render between night bloom and optional Ultra
-/// refraction. Bloom sees the entire image, refraction only the visible road.
+/// Ultra water refraction replaces SceneKit's postprocessing. Preserve
+/// bright-only night bloom here while limiting refraction to visible road.
 enum ScreenSpaceWater {
     private static let roadMask = 4
 
@@ -31,8 +31,7 @@ enum ScreenSpaceWater {
         return grid
     }
 
-    static func makeTechnique(night: Bool = false, refraction: Bool = true) -> SCNTechnique? {
-        guard night || refraction else { return nil }
+    static func makeTechnique(night: Bool) -> SCNTechnique? {
         func quad(_ shader: String, _ inputs: [String: String], _ target: String) -> [String: Any] {
             // SceneKit expects a program entry even with Metal functions.
             ["draw": "DRAW_QUAD", "program": shader,
@@ -54,19 +53,17 @@ enum ScreenSpaceWater {
         targets["sceneDepth"] = ["type": "depth", "format": "depth32f"]
         var inputs = ["colorSampler": "sceneColor"]
         var shader = "ndWaterRefraction"
-        if refraction {
-            targets["coverage"] = ["type": "color", "format": "r8"]
-            targets["roadDepth"] = ["type": "depth", "format": "depth32f"]
-            passes["reference"] = [
-                "draw": "DRAW_SCENE",
-                "includeCategoryMask": roadMask,
-                "outputs": ["color": "coverage", "depth": "roadDepth"],
-                "colorStates": ["clear": true, "clearColor": "0 0 0 0"]
-            ] as [String: Any]
-            sequence.append("reference")
-            inputs["depthSampler"] = "sceneDepth"
-            inputs["roadSampler"] = "roadDepth"
-        }
+        targets["coverage"] = ["type": "color", "format": "r8"]
+        targets["roadDepth"] = ["type": "depth", "format": "depth32f"]
+        passes["reference"] = [
+            "draw": "DRAW_SCENE",
+            "includeCategoryMask": roadMask,
+            "outputs": ["color": "coverage", "depth": "roadDepth"],
+            "colorStates": ["clear": true, "clearColor": "0 0 0 0"]
+        ] as [String: Any]
+        sequence.append("reference")
+        inputs["depthSampler"] = "sceneDepth"
+        inputs["roadSampler"] = "roadDepth"
         if night {
             let small: [String: Any] = ["type": "color", "format": "rgba16f", "scaleFactor": 0.25]
             targets["bright"] = small
@@ -77,7 +74,7 @@ enum ScreenSpaceWater {
             passes["blurY"] = quad("ndBlurY", ["colorSampler": "horizontal"], "bloom")
             sequence += ["extract", "blurX", "blurY"]
             inputs["bloomSampler"] = "bloom"
-            shader = refraction ? "ndNightWet" : "ndNightDry"
+            shader = "ndNightWet"
         }
         passes["composite"] = quad(shader, inputs, "COLOR")
         sequence.append("composite")
