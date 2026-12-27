@@ -20,7 +20,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     }
 
     private struct Frame {
-        var camera: SIMD2<Float> = [3.5, 47]
+        var camera: SIMD4<Float> = [3.5, 4, 47, 1]
         var lighting: SIMD4<Float> = [1, 0, 2, 0] // time of day, horizontal/vertical lens, rain
     }
 
@@ -91,7 +91,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     func update(camera: SCNVector3, time: StreetTimeOfDay, wet: Bool, signals: SIMD2<Float>) {
         let mode: Float = time == .day ? 0 : time == .sunset ? 1 : 2
         lock.lock()
-        frame = Frame(camera: [camera.x, camera.z], lighting: [mode, signals.x, signals.y, wet ? 1 : 0])
+        frame = Frame(camera: [camera.x, camera.y, camera.z, 1], lighting: [mode, signals.x, signals.y, wet ? 1 : 0])
         lock.unlock()
     }
 
@@ -103,6 +103,10 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         lock.lock()
         var current = frame
         lock.unlock()
+        // Read the eye for this pass, including the mirrored wet-road view.
+        let view = arguments[SCNModelViewTransform] as? NSValue
+        let eye = view.map { simd_inverse(simd_float4x4($0.scnMatrix4Value)).columns.3 } ?? current.camera
+        let cameraXZ = SIMD2(current.camera.x, current.camera.z)
         encoder.setRenderPipelineState(state)
         encoder.setDepthStencilState(renderer.usesReverseZ ? reverseDepth : depth)
         encoder.setCullMode(.none)
@@ -115,7 +119,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         let extent = simd_abs(mvp.columns.0) * 89 + simd_abs(mvp.columns.1) * 83
             + simd_abs(mvp.columns.2) * 89
         for block in blocks {
-            let delta = simd_max(simd_abs(current.camera - block.center) - 75, .zero)
+            let delta = simd_max(simd_abs(cameraXZ - block.center) - 75, .zero)
             let distance = simd_length_squared(delta)
             let range: Float = current.lighting.w > 0 ? 235 : 315
             guard distance < range * range else { continue }
@@ -126,7 +130,10 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             // Parts are block-local. Translate the origin once for both
             // draws, using the same world coordinates as the bounds above.
             var blockMVP = mvp
-            blockMVP.columns.3 = mvp * SIMD4<Float>(block.center.x, 0, block.center.y, 1)
+            let origin = SIMD4<Float>(block.center.x, 0, block.center.y, 1)
+            blockMVP.columns.3 = mvp * origin
+            var localEye = eye - origin
+            encoder.setVertexBytes(&localEye, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
             encoder.setVertexBytes(&blockMVP, length: MemoryLayout<simd_float4x4>.stride, index: 2)
 
             // The near-only trim follows the structural boxes in the same

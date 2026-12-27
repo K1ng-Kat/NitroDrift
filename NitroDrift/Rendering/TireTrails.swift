@@ -11,7 +11,7 @@ final class TireTrails {
     init(scene: SCNScene) {
         let rubber = SCNMaterial()
         rubber.diffuse.contents = UIColor(red: 0.012, green: 0.014, blue: 0.018, alpha: 0.52)
-        rubber.lightingModel = .constant
+        SurfaceDetail.apply(to: rubber, scale: 70, relief: 0.055, roughness: 0.89)
         rubber.writesToDepthBuffer = false
         rubber.isDoubleSided = true
         rubber.transparencyMode = .dualLayer

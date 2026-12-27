@@ -273,8 +273,7 @@ final class StreetSystems {
     }
 
     private func glowing(_ color: UIColor) -> SCNMaterial {
-        let mat = SCNMaterial()
-        mat.diffuse.contents = color
+        let mat = VehicleFinish.material(.lens, tint: color)
         mat.emission.contents = color
         mat.emission.intensity = 1.75
         return mat
@@ -282,23 +281,20 @@ final class StreetSystems {
 
     private func makeVehicle(color: UIColor, police: Bool = false) -> SCNNode {
         let root = SCNNode()
-        let paint = VehicleArt.mat(color, metal: 0.57, rough: 0.23)
+        let paint = VehicleFinish.paint(color)
         let lower = SculptedCarShell.make(paint: paint)
         lower.scale = SCNVector3(0.96, 0.90, 0.96)
         root.addChildNode(lower)
 
-        let tinted = VehicleArt.mat(UIColor(red: 0.045, green: 0.11, blue: 0.16, alpha: 1),
-                                    metal: 0.25, rough: 0.08)
+        let tinted = VehicleFinish.material(.glass)
         let cabin = SCNNode(geometry: SCNBox(width: 1.67, height: 0.43,
                                               length: 1.79, chamferRadius: 0.19))
         cabin.geometry?.firstMaterial = tinted
         cabin.position.y = 1.37
         root.addChildNode(cabin)
 
-        let rubber = VehicleArt.mat(UIColor(red: 0.017, green: 0.021, blue: 0.026, alpha: 1),
-                                    metal: 0.08, rough: 0.88)
-        let rim = VehicleArt.mat(UIColor(red: 0.31, green: 0.34, blue: 0.38, alpha: 1),
-                                 metal: 0.82, rough: 0.26)
+        let rubber = VehicleFinish.material(.tire)
+        let rim = VehicleFinish.material(.steel, tint: UIColor(red: 0.31, green: 0.34, blue: 0.38, alpha: 1))
         for x: Float in [-1.01, 1.01] {
             for z: Float in [-1.44, 1.44] {
                 let wheel = SCNNode(geometry: SCNCylinder(radius: 0.42, height: 0.29))

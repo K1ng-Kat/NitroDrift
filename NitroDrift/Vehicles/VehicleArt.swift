@@ -1,5 +1,6 @@
 import SceneKit
 import UIKit
+import simd
 
 /// Stylized but dimensionally plausible sports coupe made from beveled panels,
 /// sloped glass, lights, wheels, vents and interior details; no external assets.
@@ -11,12 +12,11 @@ enum VehicleArt {
     }
 
     static func install(into car: SCNNode, paint: SCNMaterial) -> Assembly {
-        let black = mat(UIColor(red: 0.018, green: 0.021, blue: 0.030, alpha: 1), metal: 0.20, rough: 0.69)
-        let carbon = mat(UIColor(red: 0.055, green: 0.065, blue: 0.085, alpha: 1), metal: 0.6, rough: 0.25)
-        let glass = mat(UIColor(red: 0.05, green: 0.12, blue: 0.19, alpha: 1), metal: 0.22, rough: 0.14)
-        glass.transparency = 0.72
-        glass.transparencyMode = .dualLayer
-        let steel = mat(UIColor(red: 0.43, green: 0.49, blue: 0.57, alpha: 1), metal: 0.85, rough: 0.25)
+        let black = VehicleFinish.material(.trim)
+        let carbon = VehicleFinish.material(.carbon)
+        let glass = VehicleFinish.material(.glass)
+        let steel = VehicleFinish.material(.steel)
+        let rubber = VehicleFinish.material(.tire)
         let headlamp = emissive(UIColor(red: 0.80, green: 0.94, blue: 1, alpha: 1), strength: 1.4)
         let tailLamp = emissive(UIColor(red: 1, green: 0.06, blue: 0.09, alpha: 1), strength: 1.5)
         let orange = emissive(UIColor(red: 1.0, green: 0.28, blue: 0.04, alpha: 1), strength: 1.3)
@@ -96,7 +96,7 @@ enum VehicleArt {
                 let tire = SCNNode(geometry: SCNCylinder(radius: 0.49, height: 0.33))
                 tire.name = "tire"
                 tire.eulerAngles.z = .pi / 2
-                tire.geometry?.firstMaterial = black
+                tire.geometry?.firstMaterial = rubber
                 rolling.addChildNode(tire)
 
                 let hub = SCNNode(geometry: SCNCylinder(radius: 0.30, height: 0.35))
@@ -146,18 +146,8 @@ enum VehicleArt {
         return Assembly(wheels: wheels, flames: flames, brakeLights: [tailLamp])
     }
 
-    static func mat(_ color: UIColor, metal: CGFloat, rough: CGFloat) -> SCNMaterial {
-        let m = SCNMaterial()
-        m.diffuse.contents = color
-        m.metalness.contents = metal
-        m.roughness.contents = rough
-        m.lightingModel = .physicallyBased
-        m.isDoubleSided = true
-        return m
-    }
-
     private static func emissive(_ color: UIColor, strength: CGFloat) -> SCNMaterial {
-        let m = mat(color, metal: 0.15, rough: 0.25)
+        let m = VehicleFinish.material(.lens, tint: color)
         m.emission.contents = color
         m.emission.intensity = strength
         return m
@@ -165,15 +155,22 @@ enum VehicleArt {
 
     private static func polygons(_ vertices: [SCNVector3], indices: [Int32],
                                  material: SCNMaterial) -> SCNGeometry {
-        let vertexSource = SCNGeometrySource(vertices: vertices)
-        var raw = Data()
-        for var index in indices {
-            withUnsafeBytes(of: &index) { raw.append(contentsOf: $0) }
+        // Split the shading normals at each pane without changing its outline.
+        var points: [SCNVector3] = []
+        var normals: [SCNVector3] = []
+        for i in stride(from: 0, to: indices.count, by: 3) {
+            let a = vertices[Int(indices[i])]
+            let b = vertices[Int(indices[i + 1])]
+            let c = vertices[Int(indices[i + 2])]
+            let ab = SIMD3<Float>(b.x - a.x, b.y - a.y, b.z - a.z)
+            let ac = SIMD3<Float>(c.x - a.x, c.y - a.y, c.z - a.z)
+            let normal = simd_normalize(simd_cross(ac, ab))
+            points.append(contentsOf: [a, c, b])
+            normals.append(contentsOf: Array(repeating: SCNVector3(normal.x, normal.y, normal.z), count: 3))
         }
-        let element = SCNGeometryElement(data: raw, primitiveType: .triangles,
-                                         primitiveCount: indices.count / 3,
-                                         bytesPerIndex: MemoryLayout<Int32>.size)
-        let geometry = SCNGeometry(sources: [vertexSource], elements: [element])
+        let element = SCNGeometryElement(indices: (0..<points.count).map { Int32($0) }, primitiveType: .triangles)
+        let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: points),
+                                             SCNGeometrySource(normals: normals)], elements: [element])
         geometry.firstMaterial = material
         return geometry
     }

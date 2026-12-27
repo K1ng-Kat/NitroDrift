@@ -16,6 +16,7 @@ struct CityPart {
 struct CityVaryings {
     float4 position [[position]];
     float3 local;
+    float3 toEye;
     float3 normal;
     float4 sizeKind [[flat]];
     float4 tint [[flat]];
@@ -25,7 +26,8 @@ struct CityVaryings {
 vertex CityVaryings ndCityVertex(uint vertexID [[vertex_id]], uint instanceID [[instance_id]],
                                 device const CityVertex *mesh [[buffer(0)]],
                                 device const CityPart *parts [[buffer(1)]],
-                                constant float4x4 &mvp [[buffer(2)]]) {
+                                constant float4x4 &mvp [[buffer(2)]],
+                                constant float4 &eye [[buffer(3)]]) {
     CityPart part = parts[instanceID];
     CityVertex v = mesh[vertexID];
     float c = cos(part.size.w), s = sin(part.size.w);
@@ -37,6 +39,7 @@ vertex CityVaryings ndCityVertex(uint vertexID [[vertex_id]], uint instanceID [[
     p.xz = rotation * p.xz;
     out.position = mvp * float4(p + part.center.xyz, 1);
     out.distance = out.position.w;
+    out.toEye = eye.xyz - (p + part.center.xyz);
     float3 n = v.normal;
     n.xz = rotation * (n.xz - n.y * part.slope.xy);
     out.normal = n;
@@ -45,98 +48,267 @@ vertex CityVaryings ndCityVertex(uint vertexID [[vertex_id]], uint instanceID [[
     return out;
 }
 
-// One deterministic facade per wall. Windows, mullions, bricks and shop
-// displays stay in the material instead of adding thousands of tiny draws.
-float noiseAt(float2 p) {
-    float3 q = fract(float3(p.xyx) * float3(0.1031,0.1030,0.0973));
-    q += dot(q,q.yzx + 33.33);
+// Same order as CityPart.Surface. The inputs are sRGB tints, the lighting
+// below works in linear space. Each surface supplies a tangent-space slope.
+enum CityFinish {
+    Steel, Brick, Concrete, Glass, Tower, Shop, Canvas, Sign, Lamp,
+    Signal, AirConditioner, Tank, CementTrim, Enamel, Polymer
+};
+
+struct Finish {
+    float3 base;
+    float rough;
+    float metal;
+    float2 slope;
+    float3 emission;
+};
+
+float cityHash(float2 p) {
+    float3 q = fract(p.xyx * float3(0.1031, 0.1030, 0.0973));
+    q += dot(q, q.yzx + 33.33);
     return fract((q.x + q.y) * q.z);
+}
+
+float cityNoise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(cityHash(i), cityHash(i + float2(1, 0)), f.x),
+               mix(cityHash(i + float2(0, 1)), cityHash(i + 1.0), f.x), f.y);
+}
+
+// Ray from the window into a room in metres. The first plane hit supplies
+// actual parallax on the side walls, ceiling, floor and back wall.
+float3 roomRadiance(float2 window, float2 aperture, float3 ray, float seed, float lights, bool shop) {
+    float3 room = float3(aperture + float2(0.55, 0.65), shop ? 5.6 : 3.2 + 1.5 * seed);
+    float3 start = float3(0.5 * room.xy + window, 0);
+    float3 target = step(float3(0), ray) * room;
+    float3 travel = abs(target - start) / max(abs(ray), float3(0.0001));
+    float t = min(travel.x, min(travel.y, travel.z));
+    float3 hit = (start + ray * t) / room;
+    float3 tint = mix(float3(0.56, 0.74, 1.0), float3(1.0, 0.71, 0.41), step(0.28, fract(seed * 5.1)));
+    float power = mix(0.055, 0.14 + 0.75 * lights, step(0.53, seed));
+    if (shop) power = 0.23 + 0.52 * lights;
+    float value = 0.68;
+    if (t == travel.y) {
+        float2 d = abs(hit.xz - 0.5);
+        bool panel = d.x < 0.31 && d.y < 0.085;
+        value = ray.y > 0.0 ? (panel ? 2.3 : 0.55) : 0.18;
+    } else {
+        float u = t == travel.x ? hit.z : hit.x;
+        if (t == travel.x) value *= 0.74;
+        if (shop || fract(seed * 7.0) < 0.3) {
+            // Shelves with merchandise and a recessed toe kick.
+            float2 shelf = float2(u * 11.0, hit.y * 5.0);
+            float stock = cityHash(floor(shelf) + seed);
+            if (hit.y < 0.75) value *= fract(shelf.y) < 0.12 ? 0.12 : 0.3 + stock * 0.6;
+        } else {
+            float2 frame = abs(float2(u, hit.y) - float2(0.45, 0.56));
+            if (frame.x < 0.2 && frame.y < 0.16) value *= 0.25;
+            if (hit.y < 0.22) value *= 0.32;
+        }
+        value *= 0.74 + 0.26 * sin(3.14159 * u);
+    }
+    return tint * (value * power * (1.0 - 0.27 * hit.z));
+}
+
+// GGX distribution, correlated Smith visibility and Schlick Fresnel.
+// The low-frequency sky / ground reflection approximates the scene probe.
+float3 cityBRDF(Finish mat, float3 n, float3 v, float mode) {
+    float3 l = normalize(float3(-0.56, 0.96, 0.71));
+    float3 h = (v + l) / max(0.0001, length(v + l));
+    float nv = clamp(dot(n, v), 0.001, 1.0);
+    float nl = max(dot(n, l), 0.0);
+    float nh = max(dot(n, h), 0.0);
+    float vh = saturate(dot(v, h));
+    float a = mat.rough * mat.rough;
+    float a2 = a * a;
+    float den = nh * nh * (a2 - 1.0) + 1.0;
+    float distribution = a2 / max(3.14159 * den * den, 0.000001);
+    float gv = nl * sqrt(nv * nv * (1.0 - a2) + a2);
+    float gl = nv * sqrt(nl * nl * (1.0 - a2) + a2);
+    float visibility = 0.5 / max(gv + gl, 0.0001);
+    float3 f0 = mix(float3(0.04), mat.base, mat.metal);
+    float3 f = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+    float3 diffuse = mat.base * (1.0 - mat.metal);
+    float3 direct = mode < 0.5 ? float3(5.1, 4.7, 4.1) : mode < 1.5 ? float3(5.6, 2.65, 1.28) : float3(0.41, 0.53, 0.87);
+    float3 sky = mode < 0.5 ? float3(0.52, 0.71, 0.96) : mode < 1.5 ? float3(0.45, 0.4, 0.54) : float3(0.045, 0.068, 0.145);
+    float3 reflection = reflect(-v, n);
+    float horizon = smoothstep(-0.22 - a, 0.45 + a, reflection.y);
+    float3 env = mix(sky * 0.22, sky, horizon);
+    if (mode > 0.5 && mode < 1.5) {
+        env += float3(0.48, 0.22, 0.08) * (1.0 - smoothstep(0.0, 0.26, abs(reflection.y)));
+    }
+    float3 fresnel = f0 + (max(float3(1.0 - mat.rough), f0) - f0) * pow(1.0 - nv, 5.0);
+    float3 bounce = sky * (0.8 + n.y * 0.2) * diffuse * (1.0 - fresnel);
+    return nl * direct * ((1.0 - f) * diffuse / 3.14159 + f * distribution * visibility)
+         + bounce + env * fresnel * (1.0 - 0.58 * a) + mat.emission;
 }
 
 fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
                               constant float4 &lighting [[buffer(0)]],
                               texture2d<float> signs [[texture(0)]]) {
     constexpr sampler signSampler(filter::linear, mip_filter::linear, address::clamp_to_edge);
-    float mode = lighting.x;
     float3 n = normalize(in.normal);
+    float3 v = normalize(in.toEye);
+    float3 tangent = normalize(cross(abs(n.y) < 0.99 ? float3(0, 1, 0) : float3(0, 0, 1), n));
+    float3 up = cross(n, tangent);
     float3 size = in.sizeKind.xyz;
     float3 p = in.local;
     float3 uv = p / size;
-    float kind = floor(in.sizeKind.w + 0.5);
+    int kind = int(in.sizeKind.w + 0.5);
     float param = floor(in.tint.w + 0.5);
     bool front = abs(uv.z) > 0.4999;
     float width = front ? size.x : size.z;
     float x = front ? p.x * sign(p.z) : -p.z * sign(p.x);
     float y = p.y + 0.5 * size.y;
-    float sun = max(0.0, dot(n,normalize(float3(-0.56,0.96,0.71))));
-    float3 ambient = mode < 0.5 ? float3(0.69,0.76,0.84) : mode < 1.5 ? float3(0.59,0.55,0.59) : float3(0.25,0.31,0.46);
-    float3 direct = mode < 0.5 ? float3(0.57,0.52,0.46) : mode < 1.5 ? float3(0.79,0.46,0.23) : float3(0.14,0.17,0.24);
-    float3 light = ambient + sun * direct;
-    float3 col = in.tint.rgb * light;
+    float2 st = abs(n.y) > 0.7 ? p.xz : float2(x, y);
+    float mode = lighting.x;
     float glow = mode < 0.5 ? 0.08 : mode < 1.5 ? 0.48 : 1.0;
-    if(kind >= 1.0 && kind <= 4.0 && abs(n.y)<0.5){
-        bool modern = kind >= 3.0;
-        float bays = max(1.0,floor(width / (modern ? 2.45 : 3.55) + 0.5));
-        float2 grid = float2((x/width+0.5)*bays, y/(kind==4.0 ? 3.4 : 3.2));
+    float pixel = max(0.001, max(length(dfdx(st)), length(dfdy(st))));
+    float detail = 1.0 - smoothstep(0.025, 0.14, pixel);
+    float2 grit = float2(cityHash(floor(st * 39.0)), cityHash(floor(st * 46.0) + 17.0)) - 0.5;
+    grit *= detail;
+    float3 pigment = in.tint.rgb * in.tint.rgb;
+    Finish mat;
+    mat.base = pigment;
+    mat.metal = 0.0;
+    mat.emission = float3(0);
+    mat.rough = 0.46;
+    mat.slope = grit * 0.045;
+
+    if (kind >= Brick && kind <= Tower && abs(n.y) < 0.5) {
+        bool modern = kind >= Glass;
+        float bays = max(1.0, floor(width / (modern ? 2.45 : 3.55) + 0.5));
+        float2 pitch = float2(width / bays, kind == Tower ? 3.4 : 3.2);
+        float2 grid = float2(x + width * 0.5, y) / pitch;
         float2 cell = floor(grid);
-        float2 f = fract(grid);
-        float2 a = abs(f-0.5);
-        float2 span = modern ? float2(0.47,0.39) : kind==1.0 ? float2(0.26,0.32) : float2(0.32,0.36);
-        float r = noiseAt(cell + param);
-        float edge = max(a.x-span.x,a.y-span.y);
-        col *= 0.83 + 0.17*smoothstep(0.0,0.19,1.0-f.y);
-        if (kind==1.0 && in.distance < 85.0) {
-            float2 brick = float2(x*2.65, y*6.0);
-            brick.x += 0.5*fmod(floor(brick.y),2.0);
-            col *= 0.87 + 0.16*noiseAt(floor(brick)) + 0.09*step(fract(brick.y),0.07);
-        }
-        if (edge < 0.026) {
-            col = float3(0.19,0.22,0.26)*light;
-            if(edge < 0.0) {
-                float3 glass = float3(0.21,0.34,0.45) * (0.62+0.45*r+0.21*f.y+0.29*y/size.y);
-                col = glass*light;
-                float3 warm = r>0.9 ? float3(0.73,0.91,1.0) : float3(1.0,0.73,0.42);
-                if(r>0.58 && f.y<0.62+r*0.29) col += warm*glow*(0.23+r*0.63);
-                if(a.x<0.014 || abs(f.y-0.65)<0.012 || edge > -0.019) col *= mix(0.48,1.0,smoothstep(22.0,82.0,in.distance));
+        float2 pane = (fract(grid) - 0.5) * pitch;
+        float2 span = (modern ? float2(0.47, 0.39) : kind == Brick ? float2(0.26, 0.32) : float2(0.32, 0.36)) * pitch;
+        float2 edge = span - abs(pane);
+        float seed = cityHash(cell + param);
+        float border = min(edge.x, edge.y);
+        float bar = min(abs(pane.x), abs(pane.y - 0.15 * pitch.y));
+        if (border > -0.065 && (border < 0.055 || bar < 0.035)) {
+            // Extruded frame rims and crossbars, including the bevel normal.
+            mat.base = float3(0.064, 0.079, 0.098);
+            mat.metal = 0.76;
+            mat.rough = 0.29;
+            float2 rim = edge.x < edge.y ? float2(sign(pane.x), 0) : float2(0, sign(pane.y));
+            mat.slope = grit * 0.025 + rim * (border < 0.055 ? -0.34 * sign(border) : 0.08);
+        } else if (border > 0.0) {
+            float3 ray = float3(-dot(tangent, v), -dot(up, v), max(dot(n, v), 0.001));
+            float3 room = roomRadiance(pane, 2.0 * span, ray, seed, glow, false);
+            // Some bays have a partly lowered shade in front of the room.
+            float blind = fract(seed * 11.0);
+            if (blind > 0.68 && pane.y > span.y * (2.7 - 2.6 * blind)) {
+                float slats = 0.88 + 0.12 * detail * sin(pane.y * 99.0);
+                room = mix(room, float3(0.13, 0.14, 0.15) * slats, 0.76);
             }
-        } else if(!modern && a.x < span.x+0.064 && f.y < 0.5 && edge < 0.075){
-            col = float3(0.69,0.64,0.56)*light;
+            float transmission = 0.96 * (1.0 - pow(1.0 - saturate(ray.z), 5.0));
+            mat.base = float3(0.014, 0.038, 0.071);
+            mat.emission = room * transmission * smoothstep(0.025, 0.15, border);
+            mat.rough = 0.095 + 0.07 * seed;
+            mat.slope = 0.008 * sin(st * 3.5 + param) + grit * 0.005;
+        } else if (kind == Brick) {
+            // Running bond. Use a filtered mortar mask and tilt both lips
+            // of the joint, so the relief changes with the light direction.
+            float2 bond = st / float2(0.355, 0.148);
+            bond.x += 0.5 * fmod(floor(bond.y), 2.0);
+            float2 local = fract(bond) - 0.5;
+            float2 gap = (0.5 - abs(local)) * float2(0.355, 0.148);
+            float joint = min(gap.x, gap.y);
+            float mortar = 1.0 - smoothstep(0.003, 0.011 + min(pixel, 0.04) * 0.35, joint);
+            float2 bevel = gap.x < gap.y ? float2(sign(local.x), 0) : float2(0, sign(local.y));
+            float clay = cityHash(floor(bond) + param);
+            float3 brick = pigment * (0.74 + 0.43 * clay + grit.x * 0.18);
+            mat.base = mix(pigment, mix(brick, float3(0.36, 0.3, 0.235), mortar), detail);
+            mat.rough = 0.72 + 0.16 * mortar + 0.06 * clay;
+            mat.slope = grit * 0.17 + bevel * (0.29 * detail * mortar);
+        } else if (kind == Concrete) {
+            float stain = cityNoise(st * float2(1.92, 0.27) + param);
+            float runoff = cityNoise(st * float2(9.4, 0.43)) * (1.0 - smoothstep(0.0, 0.9, span.y + pane.y));
+            float seams = smoothstep(0.476, 0.5, abs(fract(y / pitch.y) - 0.5));
+            float weather = smoothstep(0.32, 0.91, stain * 0.86 + runoff * 0.46);
+            mat.base *= 1.0 - 0.44 * weather - 0.27 * seams + grit.y * 0.18;
+            mat.rough = 0.84 - weather * 0.14;
+            mat.slope = 0.13 * grit + float2(0.03 * weather, 0.19 * seams * sign(pane.y) * detail);
+        } else {
+            mat.rough = 0.32;
+            mat.metal = 0.59;
+            mat.slope = grit * 0.027;
         }
-        col *= 0.7+0.3*smoothstep(0.0,0.7,size.y-y);
-        col = mix(col,in.tint.rgb*light*0.79,smoothstep(105.0,238.0,in.distance)*0.79);
-    } else if(kind==5.0 && front){
-        float2 bay = float2((x/width+0.5)*10.0,y);
-        float shade = noiseAt(float2(floor(bay.x),param));
-        col = in.tint.rgb * light * (0.57 + 0.48*shade) + float3(1.0,0.64,0.31)*(0.14+glow)*(0.22+0.42*shade);
-        if(y<0.4 || abs(y-2.37)<0.07 || abs(fract(bay.x)-0.5)<0.019) col = float3(0.16,0.19,0.22)*light;
-        if(abs(x)<0.91) col *= 0.58;
-        else if(y>0.4 && y<2.2){
-            float row = floor(y*2.0);
-            float product = noiseAt(float2(floor(x*3.4),row) + param);
-            if(fract(y*2.0)<0.14) col *= 0.45;
-            else if(fract(y*2.0)<product) col *= mix(float3(0.57,0.68,0.79),float3(1.1,0.79,0.51),product);
-            col += float3(0.09,0.13,0.17)*smoothstep(0.5,1.9,y+0.2*fract(x*0.45));
+        mat.base *= 0.55 + 0.45 * smoothstep(0.0, 0.65, size.y - y);
+    } else if (kind == Shop && front) {
+        float bay = (x / width + 0.5) * 5.0;
+        float2 pane = float2((fract(bay) - 0.5) * width / 5.0, y - 1.55);
+        float3 ray = float3(-dot(tangent, v), -dot(up, v), max(dot(n, v), 0.001));
+        float seed = cityHash(float2(floor(bay), param));
+        mat.rough = 0.14 + seed * 0.06;
+        mat.slope = 0.012 * sin(st * 1.73) + grit * 0.01;
+        mat.base *= 0.44;
+        if (y > 0.27 && y < 2.83 && abs(pane.x) > 0.028) {
+            mat.emission = roomRadiance(pane, float2(width / 5.0, 2.56), ray, seed, glow, true)
+                         * (1.0 - pow(1.0 - saturate(ray.z), 5.0));
+        } else {
+            mat.metal = 0.65;
+            mat.rough = 0.4;
+            mat.slope = grit * 0.04;
         }
-        if(abs(y-2.47)<0.035 && shade>0.2) col = float3(0.99,0.82,0.59)*(0.64+glow);
-        col *= 1.0-0.5*smoothstep(2.6,3.5,y);
-        if(abs(abs(x)-0.19)<0.04 && abs(y-1.22)<0.44) col = float3(0.85);
-    } else if(kind==6.0 && fmod(param,2.0)<0.5 && fract(p.x*1.18)>0.5){
-        col = float3(0.94,0.88,0.76)*light;
-    } else if(kind==7.0 && front){
-        float2 st = float2(x/width+0.5,(param+0.5-uv.y)/16.0);
-        float ink = signs.sample(signSampler, st).r;
-        col = mix(col+in.tint.rgb*glow*0.65,float3(1.0,0.97,0.86)*(0.98+glow*0.5),ink);
-    } else if(kind==8.0){
-        col = in.tint.rgb*(0.85+glow);
-    } else if(kind==9.0){
-        float on = param<3.0 ? lighting.y : lighting.z;
-        col = front && length(uv.xy)<0.5 ? in.tint.rgb*(fmod(param,3.0)==on ? 1.45 : 0.23) : float3(0.08);
-    } else if(kind==10.0 && front){
-        if(length(p.xy-float2(0.19,0.0)) < 0.27) col *= 0.35+0.3*step(0.6,fract(y*19.0));
-    } else if(kind==11.0 && fract(y*0.87)<0.089){
-        col = float3(0.15,0.17,0.2)*light;
+        if (abs(abs(x) - 0.19) < 0.04 && abs(y - 1.22) < 0.44) mat.base = float3(0.63);
+    } else if (kind == Canvas) {
+        if (fmod(param, 2.0) < 0.5 && fract(p.x * 1.18) > 0.5) mat.base = float3(0.86, 0.77, 0.58);
+        mat.rough = 0.88;
+        mat.slope = grit * 0.14 + float2(0.035 * sin(x * 15.0), 0);
+    } else if (kind == Sign && front) {
+        float2 coord = float2(x / width + 0.5, (param + 0.5 - uv.y) / 16.0);
+        float ink = signs.sample(signSampler, coord).r;
+        mat.rough = mix(0.42, 0.22, ink);
+        mat.slope = grit * (0.036 - 0.028 * ink);
+        mat.emission = mix(pigment * glow * 0.65, float3(1, 0.94, 0.81) * (1.0 + glow), ink);
+    } else if (kind == Lamp || kind == Signal) {
+        float strength = 0.88 + glow;
+        if (kind == Signal) {
+            float on = param < 3.0 ? lighting.y : lighting.z;
+            bool lit = front && length(uv.xy) < 0.5 && fmod(param, 3.0) == on;
+            strength = lit ? 2.25 : 0.0;
+            mat.base *= 0.08;
+        }
+        mat.rough = 0.16;
+        mat.slope = 0.11 * uv.xy + 0.02 * grit;
+        mat.emission = pigment * strength;
+    } else if (kind == AirConditioner) {
+        mat.rough = 0.45;
+        mat.metal = 0.25;
+        if (front && length(p.xy - float2(0.19, 0)) < 0.27) {
+            mat.base *= 0.10 + 0.19 * step(0.6, fract(y * 19.0));
+            mat.slope.y += 0.35 * sin(y * 119.38) * detail;
+        }
+    } else if (kind == Tank) {
+        bool band = fract(y * 0.87) < 0.089;
+        if (band) mat.base = float3(0.03, 0.04, 0.05);
+        mat.metal = band ? 0.8 : 0.0;
+        mat.rough = band ? 0.34 : 0.75;
+        mat.slope = grit * 0.09 + float2(0.065 * sin(x * 38.0) * detail, 0);
+    } else if (kind == CementTrim) {
+        mat.rough = 0.82;
+        mat.base *= 0.81 + 0.19 * cityNoise(st * float2(3.5, 0.8));
+        mat.slope = grit * 0.115;
+    } else if (kind == Polymer) {
+        mat.rough = 0.67;
+        mat.slope = grit * 0.078;
+    } else if (kind == Enamel) {
+        mat.rough = 0.31;
+        mat.slope = grit * 0.028;
+    } else if (kind == Steel) {
+        mat.metal = 0.75;
+        mat.rough = 0.38;
+        mat.slope = grit * float2(0.024, 0.075);
     }
-    float3 haze = mode<0.5 ? float3(0.54,0.68,0.78) : mode<1.5 ? float3(0.38,0.31,0.35) : float3(0.02,0.03,0.065);
-    col = mix(col,haze,smoothstep(95.0, lighting.w > 0.5 ? 235.0 : 315.0, in.distance));
-    return half4(half3(pow(max(col, float3(0)), float3(2.2))), 1.0h);
+    mat.rough = clamp(mat.rough + 0.045 * grit.x - 0.1 * lighting.w * mat.rough, 0.085, 0.96);
+    n = normalize(n + tangent * mat.slope.x + up * mat.slope.y);
+    float3 col = cityBRDF(mat, n, v, mode);
+    float3 haze = mode < 0.5 ? float3(0.54, 0.68, 0.78) : mode < 1.5 ? float3(0.38, 0.31, 0.35) : float3(0.02, 0.03, 0.065);
+    col = mix(col, haze * haze, smoothstep(95.0, lighting.w > 0.5 ? 235.0 : 315.0, in.distance));
+    return half4(half3(col), 1.0h);
 }

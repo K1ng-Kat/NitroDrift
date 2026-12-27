@@ -11,7 +11,7 @@ final class DrivingWorld {
     private let tireSpray = TireSpray()
     private lazy var weatherFX = StreetWeather(scene: scene)
     private var displayedWeather: StreetWeatherMode = .dry
-    private var asphaltMaterials: [SCNMaterial] = []
+    private var roadSurfaces: [SCNMaterial] = []
 
     private let car = SCNNode()
     private let vehicleVisual = SCNNode()
@@ -69,16 +69,7 @@ final class DrivingWorld {
             configureGraphics(session.graphicsQuality)
             let wet = session.weather == .rain
             weatherFX.configure(wet: wet, quality: session.graphicsQuality)
-            for asphalt in asphaltMaterials {
-                asphalt.roughness.contents = wet ? 0.18 : CityVisuals.roadRoughness()
-            }
-            // Water and wet asphalt remain mostly nonmetallic; the reflected
-            // surroundings come from the road mirror and environment.
-            for asphalt in asphaltMaterials { asphalt.metalness.contents = wet ? 0.02 : 0.03 }
-            for asphalt in asphaltMaterials {
-                asphalt.normal.contents = wet ? CityVisuals.rainNormalMap() : CityVisuals.roadNormalMap()
-            }
-            for asphalt in asphaltMaterials { asphalt.normal.intensity = wet ? 0.44 : 0.45 }
+            for surface in roadSurfaces { CityVisuals.setWet(wet, on: surface) }
             scene.fogStartDistance = wet ? 100 : 150
             scene.fogEndDistance = wet ? 330 : 440
         }
@@ -100,7 +91,7 @@ final class DrivingWorld {
 
         if displayedPaint != session.paint {
             displayedPaint = session.paint
-            paintMaterial.diffuse.contents = session.paint.color
+            VehicleFinish.recolor(paintMaterial, session.paint.color)
         }
 
         if displayedStyle != session.carStyle {
@@ -428,8 +419,9 @@ final class DrivingWorld {
 
         let asphaltNS = CityVisuals.roadMaterial()
         let asphaltEW = CityVisuals.roadMaterial(horizontal: true)
-        asphaltMaterials = [asphaltNS, asphaltEW]
-        let roadLines = material(UIColor(red: 0.72, green: 0.66, blue: 0.45, alpha: 1), roughness: 0.64)
+        roadSurfaces = [asphaltNS, asphaltEW]
+        let roadLines = CityVisuals.roadPaint(.lane)
+        roadSurfaces.append(roadLines)
 
         for coordinate in stride(from: -450, through: 450, by: 150) {
             addBox(width: 24, height: 0.08, length: 1040,
@@ -470,7 +462,8 @@ final class DrivingWorld {
             }
         }
 
-        let crossing = material(UIColor(red: 0.67, green: 0.70, blue: 0.73, alpha: 1), roughness: 0.78)
+        let crossing = CityVisuals.roadPaint(.crosswalk)
+        roadSurfaces.append(crossing)
         for x in [-150, 0, 150] {
             for z in [-150, 0, 150] {
                 for stripe in -4...4 {
@@ -541,7 +534,8 @@ final class DrivingWorld {
         let glass = material(UIColor(red: 0.12, green: 0.23, blue: 0.30, alpha: 1), roughness: 0.14)
         glass.metalness.contents = 0.16
         let pavement = material(UIColor(red: 0.29, green: 0.29, blue: 0.28, alpha: 1), roughness: 0.88)
-        let painted = material(UIColor(red: 0.88, green: 0.84, blue: 0.67, alpha: 1), roughness: 0.7)
+        let painted = CityVisuals.roadPaint(.reflector)
+        roadSurfaces.append(painted)
         func box(_ width: CGFloat, _ height: CGFloat, _ depth: CGFloat,
                  _ x: Float, _ y: Float, _ z: Float, _ surface: SCNMaterial) {
             let geometry = SCNBox(width: width, height: height, length: depth, chamferRadius: 0.045)
@@ -603,7 +597,7 @@ final class DrivingWorld {
 
     private func installCarGeometry(style: CarStyle) {
         vehicleVisual.childNodes.forEach { $0.removeFromParentNode() }
-        paintMaterial = VehicleArt.mat(displayedPaint.color, metal: 0.63, rough: 0.17)
+        paintMaterial = VehicleFinish.paint(displayedPaint.color)
         if let highDetail = VehicleAssetLoader.installIfAvailable(style: style,
                                                                   into: vehicleVisual,
                                                                   paint: paintMaterial) {
@@ -629,7 +623,7 @@ final class DrivingWorld {
         node.position.y = 1.1
         rivalGhost.addChildNode(node)
         let cabin = SCNNode(geometry: SCNBox(width: 1.65, height: 0.65, length: 1.9, chamferRadius: 0.25))
-        cabin.geometry?.firstMaterial = material(.black, roughness: 0.3)
+        cabin.geometry?.firstMaterial = VehicleFinish.material(.glass)
         cabin.position.y = 1.6
         rivalGhost.addChildNode(cabin)
         rivalGhost.isHidden = true
@@ -659,8 +653,9 @@ final class DrivingWorld {
     private func material(_ color: UIColor, roughness: CGFloat) -> SCNMaterial {
         let result = SCNMaterial()
         result.diffuse.contents = color
-        result.roughness.contents = roughness
-        result.lightingModel = .physicallyBased
+        let rough = Float(roughness)
+        SurfaceDetail.apply(to: result, scale: rough > 0.75 ? 38 : 95,
+                            relief: 0.14 * rough * rough, roughness: rough)
         result.isDoubleSided = false
         return result
     }

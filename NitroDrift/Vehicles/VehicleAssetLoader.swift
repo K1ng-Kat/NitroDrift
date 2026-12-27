@@ -58,9 +58,35 @@ enum VehicleAssetLoader {
         }
         orientation.addChildNode(offset)
         modelRoot.enumerateChildNodes { node, _ in
-            guard let name = node.name?.lowercased(),
-                  name == "paint" || name.hasPrefix("paint_") else { return }
-            node.geometry?.materials = [paint]
+            guard let geometry = node.geometry else { return }
+            let name = node.name?.lowercased() ?? ""
+            if name == "paint" || name.hasPrefix("paint_") {
+                geometry.materials = [paint]
+                return
+            }
+            // The supplied wheel meshes have separate tire, rim, trim and
+            // hubcap slots. Preserve those boundaries and all existing pivots.
+            geometry.materials = geometry.materials.enumerated().map { index, original in
+                let slot = original.name?.lowercased() ?? ""
+                if name.hasSuffix("_body") || slot.contains("body_pbr") {
+                    VehicleFinish.prepareBody(paint, original: original,
+                                              transform: node.convertTransform(SCNMatrix4Identity, to: orientation),
+                                              style: style)
+                    return paint
+                }
+                if name.contains("window") || slot.contains("glass") {
+                    return VehicleFinish.material(.glass)
+                }
+                if slot.contains("tire") || slot.contains("tyre") ||
+                    (name.contains("wheel_") && index == 0 && slot.isEmpty) {
+                    return VehicleFinish.material(.importedTire)
+                }
+                if name.contains("wheel_") || slot.contains("rim") || slot.contains("hubcap") {
+                    let finish: VehicleFinish.Surface = slot.contains("trim") ? .trim : .steel
+                    return VehicleFinish.material(finish, tint: original.diffuse.contents as? UIColor)
+                }
+                return original
+            }
         }
 
         // Author wheel pivots with these names in Blender and put geometry
