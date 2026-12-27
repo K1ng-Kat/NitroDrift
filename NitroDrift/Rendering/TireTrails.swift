@@ -20,6 +20,7 @@ final class TireTrails {
                                                  length: 0.80, chamferRadius: 0))
             node.geometry?.firstMaterial = rubber
             node.isHidden = true
+            node.categoryBitMask = PlanarRoadReflection.receiver
             node.castsShadow = false
             scene.rootNode.addChildNode(node)
             return node

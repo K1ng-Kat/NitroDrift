@@ -1,5 +1,6 @@
 import UIKit
 import SceneKit
+import Metal
 
 enum CityVisuals {
     private static func packagedMap(_ role: String) -> UIImage? {
@@ -21,8 +22,7 @@ enum CityVisuals {
         return UIImage(contentsOfFile: url.path)
     }
 
-    // Both road directions share these images. Rain changes one shader value,
-    // preserving the dry relief and variation without reloading any maps.
+    // Both directions and weather modes share these images.
     private static let asphaltColor = packagedMap("diffuse") ?? texture(size: 256) { context, size in
         UIColor(white: 0.38, alpha: 1).setFill()
         context.fill(CGRect(origin: .zero, size: size))
@@ -54,9 +54,9 @@ enum CityVisuals {
             map.mipFilter = .linear
             map.maxAnisotropy = 4
         }
-        mat.shaderModifiers = [.surface: roadFunctions + asphaltSurface + roadBump]
+        mat.name = "asphalt"
         mat.setValue(NSNumber(value: horizontal ? Float(1) : 0), forKey: "ndRoadLayout")
-        setWet(false, on: mat)
+        setReflection(nil, on: mat)
         return mat
     }
 
@@ -80,21 +80,30 @@ enum CityVisuals {
             mat.roughness.contents = 0.58
             halfWidth = 0.06
         }
-        mat.shaderModifiers = [.surface: roadFunctions + paintSurface + roadBump]
+        mat.name = "roadPaint"
         mat.setValue(NSNumber(value: halfWidth), forKey: "ndRoadLayout")
-        setWet(false, on: mat)
+        setReflection(nil, on: mat)
         return mat
     }
 
-    static func setWet(_ wet: Bool, on surface: SCNMaterial) {
-        surface.setValue(NSNumber(value: wet ? Float(1) : 0), forKey: "ndRoadWet")
+    // Only rebuild the shader when entering or leaving rain. Bind a new
+    // texture on resize, never allocate a material or texture per frame.
+    static func setReflection(_ image: MTLTexture?, on surface: SCNMaterial) {
+        let base = surface.name == "asphalt" ? asphaltSurface : paintSurface
+        if let image {
+            let binding = SCNMaterialProperty(contents: image)
+            surface.setValue(binding, forKey: "ndRoadMirror")
+            surface.shaderModifiers = [.surface: "#pragma arguments\ntexture2d<float> ndRoadMirror;\n" +
+                                        roadFunctions + base + roadBump + waterFilm]
+        } else {
+            surface.shaderModifiers = [.surface: "#pragma arguments\n" + roadFunctions + base + roadBump]
+            surface.setValue(nil, forKey: "ndRoadMirror")
+        }
     }
 
     // The two shaders share world-space coordinates in metres. No screen-space
     // noise or per-frame offsets: damage stays attached as the camera moves.
     private static let roadFunctions = """
-    #pragma arguments
-    float ndRoadWet;
     float ndRoadLayout;
     #pragma declaration
     float ndRoadHash(float2 p) {
@@ -186,9 +195,93 @@ enum CityVisuals {
     float3 ndV = cross(_surface.geometryNormal, ndDx);
     float ndDet = dot(ndDx, ndU);
     float3 ndSlope = (dfdx(ndRelief) * ndU + dfdy(ndRelief) * ndV) * sign(ndDet) / max(abs(ndDet), 0.000001);
-    _surface.normal = normalize(_surface.normal - ndSlope * (1.0 - ndRoadWet * 0.48));
-    _surface.diffuse.rgb *= 1.0 - ndRoadWet * 0.27;
-    _surface.roughness = mix(_surface.roughness, 0.09 + 0.15 * _surface.roughness, ndRoadWet);
+    float3 ndPavementNormal = _surface.normal;
+    _surface.normal = normalize(ndPavementNormal - ndSlope);
+    """
+
+    // Thin wet film with deeper pools. Projecting onto a common road plane
+    // keeps the reflection continuous over the raised paint and intersections.
+    private static let waterFilm = """
+
+    float ndRange = length(_surface.position.xyz);
+    float3 ndView = normalize(-_surface.position.xyz);
+    float3 ndUp = (scn_frame.viewTransform * float4(0, 1, 0, 0)).xyz;
+    float ndFacing = saturate(dot(ndUp, ndView));
+    float ndFresnel = 0.0204 + 0.9796 * pow(1.0 - ndFacing, 5.0);
+
+    // The pools are in world metres. Broad depressions have uneven shores,
+    // broken up by the smaller aggregate. Flat water covers the road bumps.
+    float ndBasin = 0.68 * ndRoadNoise(ndWorld * float2(0.54, 0.35) + 2.76)
+                  + 0.24 * ndRoadNoise(ndWorld * float2(1.2, 1.7))
+                  + 0.08 * ndRoadNoise(ndWorld * 6.2);
+    float ndPool = smoothstep(0.555, 0.65, ndBasin + ndFleck * 0.019);
+    float ndStone = 1.0 - ndPool;
+    float ndRough = clamp(_surface.roughness, 0.3, 1.0);
+    float3 ndBaseNormal = normalize(ndPavementNormal - ndSlope * 0.48);
+
+    // One short-lived impact per active cell. Each new drop has its own
+    // location and delay. Fade the rings out before they become subpixel.
+    float ndFoot = max(length(dfdx(ndWorld)), length(dfdy(ndWorld)));
+    float2 ndRipple = float2(0.0);
+    float ndRim = 0.0;
+    if (ndFoot < 0.14 && ndRange < 32.0) {
+        float2 ndCellUV = ndWorld / 0.72;
+        float2 ndTile = floor(ndCellUV);
+        float ndPhase = scn_frame.time * 0.61 + ndRoadHash(ndTile) * 7.0;
+        float2 ndDrop = ndTile + floor(ndPhase) * float2(1.3, 7.1);
+        float2 ndHit = (fract(ndCellUV) - 0.5) * 0.72 -
+                       (float2(ndRoadHash(ndDrop + 4.9), ndRoadHash(ndDrop + 9.6)) - 0.5) * 0.28;
+        float ndAge = fract(ndPhase) * 2.5;
+        float ndRad = length(ndHit);
+        float ndWave = ndRad - 0.19 * ndAge;
+        float ndWidth = 0.011 + min(0.018, ndFoot * 0.34);
+        float ndLife = smoothstep(0.0, 0.12, ndAge) * (1.0 - smoothstep(0.34, 1.0, ndAge))
+                     * (1.0 - smoothstep(0.024, 0.13, ndFoot)) * (0.26 + 0.74 * ndPool);
+        ndRim = (1.0 - smoothstep(0.0, ndWidth, abs(ndWave))) * ndLife;
+        float ndTrough = (1.0 - smoothstep(0.0, ndWidth, abs(ndWave + 0.032))) * ndLife;
+        ndRipple = (ndRim - ndTrough * 0.68) * ndHit / max(0.001, ndRad);
+    }
+
+    float3 ndRainView = (scn_frame.viewTransform * float4(ndRipple.x, 0, ndRipple.y, 0)).xyz;
+    _surface.normal = normalize(mix(ndUp, ndBaseNormal, 0.035 + 0.56 * ndStone) + ndRainView * 0.13);
+    _surface.roughness = mix(0.038, 0.12 + ndRough * 0.19, ndStone);
+
+    float4 ndPlane = float4(ndWorld.x, \(PlanarRoadReflection.height), ndWorld.y, 1.0);
+    float4 ndClip = scn_frame.projectionTransform * (scn_frame.viewTransform * ndPlane);
+    float2 ndNDC = ndClip.xy / max(ndClip.w, 0.001);
+    // Metal's top-left origin cancels the mirrored camera's inverted local up.
+    float2 ndUV = 0.5 + 0.5 * ndNDC;
+    float4 ndDown = scn_frame.projectionTransform * float4(-ndUp, 0.0);
+    float2 ndToward = ndDown.xy - ndNDC * ndDown.w;
+    ndToward /= max(length(ndToward), 0.001);
+    float3 ndSlopeView = ndBaseNormal - ndUp;
+    float2 ndWarp = ndSlopeView.xy + ndToward * ndSlopeView.z;
+    ndUV += (ndWarp * (0.024 * ndStone + 0.0005) + ndRainView.xy * 0.013
+             + ndToward * ndRainView.z * 0.019) * (0.35 + 0.65 * ndNear);
+
+    // The mip chain handles the short blur axis. A tapered kernel along
+    // the projected view direction draws out highlights toward the driver.
+    constexpr sampler ndFilmSampler(coord::normalized, address::clamp_to_edge,
+                                     filter::linear, mip_filter::linear);
+    float ndBlur = ndStone * (0.48 + 0.65 * ndRough);
+    float ndLod = ndBlur * clamp(log2(float(ndRoadMirror.get_height()) * 0.011), 1.0, 3.6);
+    float3 ndImage = ndRoadMirror.sample(ndFilmSampler, ndUV, level(ndLod)).rgb;
+    if (ndBlur > 0.05) {
+        float2 ndStep = ndToward * ndBlur * (0.009 + 0.006 * (1.0 - ndFacing));
+        ndImage *= 0.25;
+        ndImage += 0.20 * ndRoadMirror.sample(ndFilmSampler, ndUV - ndStep, level(ndLod)).rgb;
+        ndImage += 0.16 * ndRoadMirror.sample(ndFilmSampler, ndUV + ndStep, level(ndLod)).rgb;
+        ndImage += 0.15 * ndRoadMirror.sample(ndFilmSampler, ndUV - 2.0 * ndStep, level(ndLod + 0.45)).rgb;
+        ndImage += 0.10 * ndRoadMirror.sample(ndFilmSampler, ndUV + 2.0 * ndStep, level(ndLod + 0.45)).rgb;
+        ndImage += 0.09 * ndRoadMirror.sample(ndFilmSampler, ndUV - 3.4 * ndStep, level(ndLod + 0.8)).rgb;
+        ndImage += 0.05 * ndRoadMirror.sample(ndFilmSampler, ndUV - 5.2 * ndStep, level(ndLod + 1.1)).rgb;
+    }
+
+    float ndWeight = mix(0.10 + 0.54 * ndFresnel, 0.23 + 0.70 * ndFresnel, ndPool);
+    ndWeight *= 1.0 - smoothstep(65.0, 195.0, ndRange);
+    ndWeight *= 1.0 + ndFleck * ndStone * 0.25;
+    _surface.diffuse.rgb *= mix(0.52, 0.31, ndPool) * (1.0 - ndWeight);
+    _surface.emission.rgb += min(ndImage, float3(4.0)) * ndWeight + ndRim * 0.08;
     """
 
     private static let shadowImage: UIImage = {

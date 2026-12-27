@@ -1,6 +1,7 @@
 import Foundation
 import UIKit
 import SceneKit
+import Metal
 
 /// Procedural road-grid scene and an approachable arcade driving model.
 /// All art is generated in code, so the first build needs no external assets.
@@ -11,6 +12,8 @@ final class DrivingWorld {
     private let tireSpray = TireSpray()
     private lazy var weatherFX = StreetWeather(scene: scene)
     private var displayedWeather: StreetWeatherMode = .dry
+    var debugMirror: MTLTexture? { mirror?.debugMirror }
+    private var mirror: PlanarRoadReflection?
     private var roadSurfaces: [SCNMaterial] = []
 
     private let car = SCNNode()
@@ -69,14 +72,17 @@ final class DrivingWorld {
             configureGraphics(session.graphicsQuality)
             let wet = session.weather == .rain
             weatherFX.configure(wet: wet, quality: session.graphicsQuality)
-            for surface in roadSurfaces { CityVisuals.setWet(wet, on: surface) }
+            if !wet {
+                mirror = nil
+                for surface in roadSurfaces { CityVisuals.setReflection(nil, on: surface) }
+            }
             scene.fogStartDistance = wet ? 100 : 150
             scene.fogEndDistance = wet ? 330 : 440
         }
         if displayedTimeOfDay != session.timeOfDay {
             configureTimeOfDay(session.timeOfDay)
         }
-        weatherFX.update(x: positionX, z: positionZ)
+        weatherFX.update(x: positionX, z: positionZ, refraction: session.screenRefractionEnabled)
 
         if lastResetToken != session.resetToken {
             lastResetToken = session.resetToken
@@ -117,6 +123,12 @@ final class DrivingWorld {
         updateCamera(delta, session: session)
         city?.update(camera: camera.position, time: session.timeOfDay,
                      wet: session.weather == .rain, signals: streets.citySignals.lenses)
+    }
+
+    func reflectRoad(from eye: SCNNode, pixels: CGSize, queue: MTLCommandQueue) {
+        guard displayedWeather == .rain else { return }
+        if mirror == nil { mirror = PlanarRoadReflection(scene: scene, queue: queue) }
+        mirror?.render(from: eye, pixels: pixels, surfaces: roadSurfaces)
     }
 
     private func configureTimeOfDay(_ mode: StreetTimeOfDay) {
@@ -409,11 +421,11 @@ final class DrivingWorld {
         scene.rootNode.addChildNode(moonNode)
 
         let ground = SCNFloor()
-        // Reflection lives on the small wet-road patch; keep the infinite
-        // terrain from paying for a second planar reflection pass.
+        // The infinite ground must not occlude the below-road camera.
         ground.reflectivity = 0
         ground.firstMaterial = material(UIColor(red: 0.034, green: 0.043, blue: 0.071, alpha: 1), roughness: 0.85)
         let groundNode = SCNNode(geometry: ground)
+        groundNode.categoryBitMask = PlanarRoadReflection.receiver
         groundNode.position.y = -0.08
         scene.rootNode.addChildNode(groundNode)
 
@@ -543,6 +555,7 @@ final class DrivingWorld {
             let node = SCNNode(geometry: geometry)
             node.position = SCNVector3(x, y, z)
             node.castsShadow = false
+            if surface === painted { node.categoryBitMask = PlanarRoadReflection.receiver }
             cinematicDetails.addChildNode(node)
         }
         // Roadside objects stay beyond the 12m road half-width and cannot
@@ -674,6 +687,9 @@ final class DrivingWorld {
         geo.firstMaterial = material
         let node = SCNNode(geometry: geo)
         node.position = position
+        if roadSurfaces.contains(where: { $0 === material }) {
+            node.categoryBitMask = PlanarRoadReflection.receiver
+        }
         scene.rootNode.addChildNode(node)
     }
 
