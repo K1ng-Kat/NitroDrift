@@ -31,7 +31,7 @@ enum ScreenSpaceWater {
         return grid
     }
 
-    static func makeTechnique(debug: Bool = false) -> SCNTechnique? {
+    static func makeTechnique() -> SCNTechnique? {
         let scenePass: [String: Any] = [
             "draw": "DRAW_SCENE",
             "excludeCategoryMask": roadMask,
@@ -52,7 +52,7 @@ enum ScreenSpaceWater {
             // SceneKit expects a program entry even with Metal functions.
             "program": "water_composite",
             "metalVertexShader": "ndWaterQuad",
-            "metalFragmentShader": debug ? "ndMaskOnly" : "ndWaterRefraction",
+            "metalFragmentShader": "ndWaterRefraction",
             "inputs": [
                 "colorSampler": "sceneColor",
                 "depthSampler": "sceneDepth",

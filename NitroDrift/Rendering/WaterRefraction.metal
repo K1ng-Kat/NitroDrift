@@ -83,15 +83,3 @@ fragment half4 ndWaterRefraction(
     float3 result = mix(source.rgb, refractedColor, transmission);
     return half4(float4(result, source.a));
 }
-
-fragment half4 ndMaskOnly(
-    NDWaterQuadOut in [[stage_in]],
-    texture2d<float, access::sample> colorSampler [[texture(0)]],
-    depth2d<float> depthSampler [[texture(1)]],
-    depth2d<float> roadSampler [[texture(2)]])
-{
-    float val = ndRoadCoverage(in.uv, depthSampler, roadSampler);
-    float4 color = colorSampler.sample(ndScreenSampler, in.uv);
-    if (val > 0.0) return half4(0,half(val),0,1);
-    return half4(half3(color.rgb * 0.4),1);
-}

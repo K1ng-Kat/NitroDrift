@@ -12,7 +12,6 @@ final class PlanarRoadReflection {
     private let renderer: SCNRenderer
     private let eye = SCNNode()
     private let lens = SCNCamera()
-    var debugMirror: MTLTexture? { pass.colorAttachments[0].texture }
     private let pass = MTLRenderPassDescriptor()
     private let queue: MTLCommandQueue
 

@@ -12,7 +12,6 @@ final class DrivingWorld {
     private let tireSpray = TireSpray()
     private lazy var weatherFX = StreetWeather(scene: scene)
     private var displayedWeather: StreetWeatherMode = .dry
-    var debugMirror: MTLTexture? { mirror?.debugMirror }
     private var mirror: PlanarRoadReflection?
     private var roadSurfaces: [SCNMaterial] = []
 
