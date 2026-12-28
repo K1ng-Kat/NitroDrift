@@ -42,28 +42,37 @@ fragment half4 ndVelocity(FilmIn in [[stage_in]],
     float2 axis = size / (r.w > 0.5 ? size.x : size.y);
     float2 ndc = (in.uv - 0.5) * float2(2.0, -2.0);
     float2 xy = ndc * axis * x.w * z;
-    float3 old = origin + x.xyz * xy.x + y.xyz * xy.y - r.xyz * z;
-    float2 oldNDC = old.xy / (axis * max(0.001, -old.z * y.w));
+    float3 old = float3(xy, -z) + origin + x.xyz * xy.x + y.xyz * xy.y - r.xyz * z;
+    float2 oldNDC = old.xy / (axis * max(0.001, -old.z * (x.w + y.w)));
     float2 delta = (oldNDC - ndc) * float2(0.5, -0.5) * size;
     float pixels = length(delta);
     delta *= min(1.0, size.y * 0.034 / max(0.001, pixels));
     return half4(half2(delta), 0.0h, half(z));
 }
 
+// Rendered using the same queue and camera projection as the main scene.
+fragment half4 ndExposurePair(float4 pixel [[position]],
+                              constant float2 &size [[buffer(0)]],
+                              texture2d<float> early [[texture(0)]],
+                              texture2d<float> middle [[texture(1)]]) {
+    float2 uv = pixel.xy / size;
+    float3 a = early.sample(filmLinear, uv).rgb;
+    float3 b = middle.sample(filmLinear, uv).rgb;
+    return half4(half3((a + b) * 0.5), 1.0h);
+}
+
 // Camera subframes contain the environment only. Retain the exact current
 // car and stationary details, including the horizon, at native resolution.
 fragment half4 ndExpose(FilmIn in [[stage_in]],
                         texture2d<float> colorSampler [[texture(0)]],
-                        texture2d<float> earlySampler [[texture(1)]],
-                        texture2d<float> midSampler [[texture(2)]],
-                        texture2d<float> velocitySampler [[texture(3)]]) {
+                        texture2d<float> pairSampler [[texture(1)]],
+                        texture2d<float> velocitySampler [[texture(2)]]) {
     float4 now = colorSampler.sample(filmPoint, in.uv);
     float4 velocity = velocitySampler.sample(filmPoint, in.uv);
     float amount = smoothstep(0.55, 2.6, length(velocity.xy));
     if (velocity.z > 0.5 || amount == 0.0) return half4(now);
-    float3 early = earlySampler.sample(filmLinear, in.uv).rgb;
-    float3 mid = midSampler.sample(filmLinear, in.uv).rgb;
-    now.rgb = mix(now.rgb, (early + mid + now.rgb) / 3.0, amount);
+    float4 pair = pairSampler.sample(filmLinear, in.uv);
+    now.rgb = mix(now.rgb, pair.rgb, pair.a * amount * (2.0 / 3.0));
     return half4(now);
 }
 
@@ -140,7 +149,7 @@ static half4 ndFilmGrade(FilmIn in, float4 source, float3 streak) {
     c *= 1.0 - 0.175 * smoothstep(0.32, 1.95, dot(p,p));
     float y = saturate(dot(c, weights));
     float grain = ndFilmNoise(uint2(in.position.xy), uint(floor(in.time * 24.0)));
-    c += grain * 0.029 * sqrt(y) * (1.0 - y);
+    c += grain * 0.024 * sqrt(y) * (1.0 - y);
     return half4(half3(saturate(c)), half(source.a));
 }
 

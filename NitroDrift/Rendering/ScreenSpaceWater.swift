@@ -33,7 +33,7 @@ enum ScreenSpaceWater {
     }
 
     static func makeTechnique(night: Bool, refraction: Bool, bloom: Bool = true,
-                              recording: Bool = false) -> SCNTechnique? {
+                              recording: Bool = false, air: Bool = true) -> SCNTechnique? {
         func quad(_ shader: String, _ inputs: [String: String], _ target: String) -> [String: Any] {
             // SceneKit expects a program entry even with Metal functions.
             ["draw": "DRAW_QUAD", "program": shader,
@@ -47,7 +47,7 @@ enum ScreenSpaceWater {
         var sequence = ["scene"]
         passes["scene"] = [
             "draw": "DRAW_SCENE",
-            "excludeCategoryMask": roadMask | volumeMask | FilmShutter.transformMask,
+            "excludeCategoryMask": roadMask | volumeMask | FilmShutter.transformMask | FilmShutter.exposureMask,
             "outputs": ["color": "sceneColor", "depth": "sceneDepth"],
             "colorStates": ["clear": true, "clearColor": "sceneBackground"]
         ] as [String: Any]
@@ -82,25 +82,17 @@ enum ScreenSpaceWater {
 
         var color = "sceneColor"
         if recording {
-            // Re-render the streets at two earlier points on the same
-            // shutter interval. Share the reflection, sky and light grids.
+            targets["samplePair"] = halfSize
             targets["shutterDepth"] = halfDepth
-            for name in FilmShutter.sampleNames {
-                targets[name] = halfSize
-                passes[name] = [
-                    "draw": "DRAW_SCENE", "pointOfView": name,
-                    "excludeCategoryMask": roadMask | volumeMask | FilmShutter.transformMask | FilmShutter.playerMask,
-                    "outputs": ["color": name, "depth": "shutterDepth"],
-                    "depthStates": ["clear": true],
-                    "colorStates": ["clear": true, "clearColor": "sceneBackground"]
-                ] as [String: Any]
-                sequence.append(name)
-            }
+            passes["pair"] = [
+                "draw": "DRAW_SCENE", "includeCategoryMask": FilmShutter.exposureMask,
+                "outputs": ["color": "samplePair", "depth": "shutterDepth"],
+                "colorStates": ["clear": true, "clearColor": "0 0 0 0"]
+            ] as [String: Any]
             targets["exposure"] = hdr
             passes["expose"] = quad("ndExpose", ["colorSampler": color,
-                "earlySampler": FilmShutter.sampleNames[0], "midSampler": FilmShutter.sampleNames[1],
-                "velocitySampler": "velocity"], "exposure")
-            sequence.append("expose")
+                "pairSampler": "samplePair", "velocitySampler": "velocity"], "exposure")
+            sequence += ["pair", "expose"]
             color = "exposure"
         }
         var inputs = ["colorSampler": color, "depthSampler": "sceneDepth"]
@@ -130,6 +122,7 @@ enum ScreenSpaceWater {
                 "outputs": ["color": "slices", "depth": "sliceDepth"]
             ] as [String: Any]
             passes["march"] = quad("ndAirMarch", ["depthSampler": "sceneDepth", "slices": "slices"], "air")
+            if !air { passes["march"] = quad("ndBlack", [:], "air") }
             sequence += ["volume", "march"]
             inputs["airSampler"] = "air"
             inputs["bloomSampler"] = "bloom"

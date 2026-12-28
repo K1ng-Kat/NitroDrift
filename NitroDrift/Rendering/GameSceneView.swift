@@ -107,11 +107,12 @@ struct GameSceneView: UIViewRepresentable {
             if session.timeOfDay == .night, let queue = view?.commandQueue {
                 world.uploadVehicleLights(queue: queue)
             }
-            if session.weather == .rain, let view, let queue = view.commandQueue {
+            if session.weather == .rain || world.film.recording, let view, let queue = view.commandQueue {
                 let scale = view.contentScaleFactor
                 let pixels = CGSize(width: (view.bounds.width * scale).rounded(),
                                     height: (view.bounds.height * scale).rounded())
                 world.reflectRoad(from: world.pointOfView, pixels: pixels, queue: queue)
+                if world.film.recording { world.renderExposure(pixels: pixels, queue: queue) }
             }
             AudioDirector.shared.update(speed: session.speedKPH, rpm: session.engineRPM, boosting: session.input.nitro,
                                         running: session.phase == .driving && !session.isPaused,

@@ -7,7 +7,7 @@ import Metal
 /// All art is generated in code, so the first build needs no external assets.
 final class DrivingWorld {
     let scene = SCNScene()
-    lazy var film = FilmShutter(scene: scene)
+    let film = FilmShutter()
     private lazy var streets = StreetSystems(scene: scene)
     private lazy var tireTrails = TireTrails(scene: scene)
     private let tireSpray = TireSpray()
@@ -140,7 +140,8 @@ final class DrivingWorld {
         let shutter = film.update(eye: camera, dt: dt, session: session, speed: velocity)
         city?.update(camera: camera.position, time: session.timeOfDay,
                      wet: session.weather == .rain, signals: streets.citySignals.lenses,
-                     elapsed: elapsed, quality: session.graphicsQuality, shutter: shutter)
+                     elapsed: elapsed, quality: session.graphicsQuality,
+                     shutter: shutter, recording: film.recording)
     }
 
     func uploadVehicleLights(queue: MTLCommandQueue) {
@@ -167,6 +168,10 @@ final class DrivingWorld {
         vehicleGrid.add(position: [car.position.x, car.position.z], forward: [f.x, f.z], head: head, tail: tail)
         streets.collectLights(in: &vehicleGrid, near: [camera.position.x, camera.position.z])
         lights.upload(vehicleGrid, queue: queue)
+    }
+
+    func renderExposure(pixels: CGSize, queue: MTLCommandQueue) {
+        city?.setExposure(film.render(scene: scene, pixels: pixels, queue: queue))
     }
 
     func reflectRoad(from eye: SCNNode, pixels: CGSize, queue: MTLCommandQueue) {
@@ -705,9 +710,9 @@ final class DrivingWorld {
         }
         illuminatePlayer(displayedTimeOfDay == .night)
         // Tag only the visible vehicle for the sharp foreground pass.
-        // Keep the original reflection bit and leave tire spray untagged.
+        // The mirror includes this bit. Tire spray remains untagged.
         vehicleVisual.enumerateChildNodes { node, _ in
-            if node.geometry != nil { node.categoryBitMask |= FilmShutter.playerMask }
+            if node.geometry != nil { node.categoryBitMask = FilmShutter.playerMask }
         }
         tireSpray.attach(to: vehicleVisual)
     }

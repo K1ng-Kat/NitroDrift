@@ -22,7 +22,7 @@ final class PlanarRoadReflection {
         renderer.autoenablesDefaultLighting = false
         // Only include the world, traffic and cars. Never draw the road into
         // its own texture, or admit the ground, decals or rain particles.
-        lens.categoryBitMask = 1
+        lens.categoryBitMask = 1 | FilmShutter.playerMask
         eye.camera = lens
         renderer.pointOfView = eye
         pass.colorAttachments[0].loadAction = .clear

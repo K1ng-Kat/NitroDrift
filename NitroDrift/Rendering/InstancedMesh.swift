@@ -27,7 +27,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         var lighting: SIMD4<Float> = [1, 0, 2, 0] // time of day, horizontal/vertical lens, rain
     }
 
-    private enum Batch { case city, volume, rain, shutter }
+    private enum Batch { case city, volume, rain, shutter, exposure }
 
     private struct Pass: Hashable {
         let batch: Batch
@@ -39,6 +39,8 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
 
     private let node = SCNNode()
     private let shutterNode = SCNNode()
+    private let exposureNode = SCNNode()
+    private var exposure: [MTLTexture] = []
     private let volume = SCNNode()
     private let rain = SCNNode()
     private let volumeDepth: MTLDepthStencilState
@@ -119,36 +121,46 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         rain.renderingOrder = 850
         shutterNode.name = "film-view-transform"
         shutterNode.categoryBitMask = FilmShutter.transformMask
-        for layer in [rain, volume, shutterNode] {
+        exposureNode.name = "recording-subframes"
+        exposureNode.categoryBitMask = FilmShutter.exposureMask
+        for layer in [rain, volume, shutterNode, exposureNode] {
             layer.boundingBox = (SCNVector3(-560, -20, -560), SCNVector3(560, 175, 560))
             layer.castsShadow = false
-            layer.isHidden = layer !== shutterNode
+            layer.isHidden = layer === rain || layer === volume
             layer.rendererDelegate = self
             scene.rootNode.addChildNode(layer)
         }
     }
 
     deinit {
-        for layer in [node, rain, volume, shutterNode] { layer.rendererDelegate = nil }
+        for layer in [node, rain, volume, shutterNode, exposureNode] { layer.rendererDelegate = nil }
     }
 
     func update(camera: SCNVector3, time: StreetTimeOfDay, wet: Bool, signals: SIMD2<Float>,
-                elapsed: Double, quality: GraphicsQuality, shutter: simd_float4x4) {
+                elapsed: Double, quality: GraphicsQuality, shutter: simd_float4x4, recording: Bool) {
         let mode: Float = time == .day ? 0 : time == .sunset ? 1 : 2
         let drops = quality == .ultra ? 6800 : quality == .cinematic ? 5200 : 3500
         let hideVolume = time != .night
         if volume.isHidden != hideVolume { volume.isHidden = hideVolume }
         if rain.isHidden == wet { rain.isHidden = !wet }
         lock.lock()
+        if !recording && !exposure.isEmpty { exposure.removeAll() }
         frame = Frame(shutter: shutter, clock: Float(elapsed), streakCount: wet ? drops : 0,
                       camera: [camera.x, camera.y, camera.z, 1],
                       lighting: [mode, signals.x, signals.y, wet ? 1 : 0])
         lock.unlock()
     }
 
+    func setExposure(_ images: [MTLTexture]) {
+        lock.lock()
+        exposure = images
+        lock.unlock()
+    }
+
     func renderNode(_ node: SCNNode, renderer: SCNRenderer, arguments: [String: Any]) {
         let batch: Batch
         if node === shutterNode { batch = .shutter }
+        else if node === exposureNode { batch = .exposure }
         else if node === volume { batch = .volume }
         else if node === rain { batch = .rain }
         else { batch = .city }
@@ -159,6 +171,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         let mvp = simd_float4x4(matrix.scnMatrix4Value)
         lock.lock()
         var current = frame
+        let images = exposure
         lock.unlock()
         // Read the eye for this pass, including the mirrored wet-road view.
         let view = arguments[SCNModelViewTransform] as? NSValue
@@ -167,6 +180,16 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         encoder.setRenderPipelineState(state)
         encoder.setDepthStencilState(renderer.usesReverseZ ? reverseDepth : depth)
         encoder.setCullMode(.none)
+        if batch == .exposure {
+            guard images.count == 2, let target = pass.colorAttachments[0].texture else { return }
+            var size = SIMD2(Float(target.width), Float(target.height))
+            encoder.setFragmentBytes(&size, length: MemoryLayout<SIMD2<Float>>.stride, index: 0)
+            encoder.setDepthStencilState(volumeDepth)
+            encoder.setFragmentTexture(images[0], index: 0)
+            encoder.setFragmentTexture(images[1], index: 1)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            return
+        }
         if batch == .shutter {
             // SceneKit supplies a quad camera to DRAW_QUAD. Pass the actual
             // eye transform in four texels, once for the entire frame.
@@ -266,6 +289,9 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         case .city:
             desc.vertexFunction = library.makeFunction(name: "ndCityVertex")
             desc.fragmentFunction = library.makeFunction(name: "ndCityFragment")
+        case .exposure:
+            desc.vertexFunction = library.makeFunction(name: "ndVolumeVertex")
+            desc.fragmentFunction = library.makeFunction(name: "ndExposurePair")
         case .shutter:
             desc.vertexFunction = library.makeFunction(name: "ndVolumeVertex")
             desc.fragmentFunction = library.makeFunction(name: "ndShutterTransform")

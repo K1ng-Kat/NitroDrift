@@ -23,13 +23,7 @@ enum NightLightingShots {
         func take(_ name: String, _ eye: SCNVector3? = nil, _ target: SCNVector3 = SCNVector3Zero,
                   glow: Bool = true, dt: Double? = 0.016, capture: Bool = false) {
             if let dt { world.advance(dt, session: test) }
-            let motion = world.scene.rootNode.childNode(withName: "film-view-transform", recursively: false)
-            motion?.isHidden = name == "frozen"
-            defer { motion?.isHidden = false }
             // Compare matched frames with no in-scattering or no rain geometry.
-            if name == "clear" {
-                world.scene.rootNode.childNode(withName: "air-light-volume", recursively: false)?.isHidden = true
-            }
             if name == "still" {
                 world.scene.rootNode.childNode(withName: "illuminated-rain", recursively: false)?.isHidden = true
             }
@@ -41,7 +35,7 @@ enum NightLightingShots {
             let night = test.timeOfDay == .night
             let refract = test.weather == .rain && test.graphicsQuality == .ultra && test.screenRefractionEnabled
             if refract { world.scene.rootNode.addChildNode(grid) }
-            main.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: refract, bloom: glow, recording: capture)
+            main.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: refract, bloom: glow, recording: capture, air: name != "clear")
             probe.camera?.wantsHDR = world.pointOfView.camera?.wantsHDR ?? false
             probe.camera?.wantsExposureAdaptation = false
             probe.camera?.exposureOffset = world.pointOfView.camera?.exposureOffset ?? 0
@@ -56,6 +50,7 @@ enum NightLightingShots {
                 if test.weather == .rain {
                     world.reflectRoad(from: main.pointOfView!, pixels: size, queue: queue)
                 }
+                if capture { world.renderExposure(pixels: size, queue: queue) }
             }
             SCNTransaction.flush()
             let image = main.snapshot(atTime: 2.0, with: size, antialiasingMode: .multisampling2X)
@@ -104,11 +99,14 @@ enum NightLightingShots {
         world.film.recording = true
         take("motion", dt: 1.0 / 60.0)
         take("capture", dt: nil, capture: true)
-        take("frozen", dt: nil)
         world.film.recording = false
+        take("frozen", dt: 0)
         test.input.analogSteering = 0.35
         for _ in 0..<12 { world.advance(1.0 / 60.0, session: test) }
+        world.film.recording = true
         take("turn")
+        take("turnCapture", dt: nil, capture: true)
+        world.film.recording = false
         test.cameraMode = 1
         for _ in 0..<28 { world.advance(1.0 / 60.0, session: test) }
         take("hood")
