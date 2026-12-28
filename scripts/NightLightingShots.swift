@@ -18,6 +18,10 @@ enum NightLightingShots {
         var maxRoll: Float = 0
         var logged = 0
         var samples: [String] = []
+        var early = 0
+        var lateStart = 0
+        var earlyTime = 0.0
+        var lateTime = 0.0
         func report(_ message: String) {
             samples.append(message)
             NSLog("ND-PERF %@", message)
@@ -45,13 +49,18 @@ enum NightLightingShots {
             session.input.left = phase > 5.0 && phase < 5.22
             guard time - last >= 10 else { return }
             let fps = Double(total - count) / (time - last)
-            report(String(format: "%.1f seconds  %.2f draws/s  %d frames  scale %.3f  %d km/h  roll %.6f",
+            report(String(format: "%.1f seconds  %.2f unique frames/s  %d frames  scale %.3f  %d km/h  roll %.6f",
                           time, fps, total, Double(view.contentScaleFactor), session.speedKPH, Double(maxRoll)))
             precondition(total > count && maxRoll < 0.001)
+            precondition(fps <= 62, "Counted repeated draws as game frames")
             last = time
             count = total
             logged += 1
+            if logged == 2 { early = total; earlyTime = time }
+            if logged == 6 { lateStart = total; lateTime = time }
             if logged >= 8 {
+                report(String(format: "first 20s %.2f fps   last 20s %.2f fps",
+                       Double(early) / earlyTime, Double(total - lateStart) / (time - lateTime)))
                 timer.invalidate()
                 precondition(maxSpeed > 20, "Car did not accelerate")
                 report("PASS sustained drive, maximum speed \(maxSpeed) km/h")

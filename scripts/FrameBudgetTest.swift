@@ -3,6 +3,16 @@ import Foundation
 @main
 struct FrameBudgetTest {
     static func main() {
+        var progress = FrameProgress()
+        progress.draw()
+        precondition(progress.total == 0)
+        for tick in 0..<4_800 {
+            progress.submit()
+            if tick % 3 != 0 {
+                for _ in 0..<5 { progress.draw() }
+            }
+        }
+        precondition(progress.total == 3_200, "Only distinct rendered game updates should count")
         var adaptive = FrameBudget()
         func sample(_ seconds: Int, fps: Double, minimum: Int = 0, driving: Bool = true) {
             adaptive.observe(fps: fps, target: minimum >= 2 ? 30 : 60,

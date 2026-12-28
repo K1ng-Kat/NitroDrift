@@ -1,6 +1,21 @@
 import Foundation
 
-/// Feedback comes from completed scene draws, not the display's requested Hz.
+/// Count distinct game updates that reached the main camera. A skipped
+/// update never counts. A repeated render of the same update counts once.
+/// The caller holds the lock protecting the frame's camera and lighting.
+struct FrameProgress {
+    private var pending = false
+    private(set) var total = 0
+
+    mutating func submit() { pending = true }
+    mutating func draw() {
+        guard pending else { return }
+        pending = false
+        total += 1
+    }
+}
+
+/// Use the rate of distinct rendered updates for feedback.
 /// Only change the 3D drawable size. SwiftUI and touch coordinates stay native.
 struct FrameBudget {
     private(set) var level = 0

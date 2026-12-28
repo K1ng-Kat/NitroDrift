@@ -98,8 +98,10 @@ struct GameSceneView: UIViewRepresentable {
             }
             view.scene = world.scene
             view.pointOfView = world.pointOfView
+            // Camera, traffic and the scene clock already animate the view.
+            // Let SceneKit skip identical frames between display ticks.
+            view.rendersContinuously = false
             view.isPlaying = true
-            view.rendersContinuously = true
             start()
         }
 
@@ -153,7 +155,6 @@ struct GameSceneView: UIViewRepresentable {
             previousTimestamp = 0
             sampleTime = 0
             view?.isPlaying = true
-            view?.rendersContinuously = true
             displayLink?.isPaused = false
         }
 
@@ -182,7 +183,7 @@ struct GameSceneView: UIViewRepresentable {
             let process = ProcessInfo.processInfo
             let thermal = process.thermalState
             lowPower = process.isLowPowerModeEnabled
-            pressure = thermal == .critical ? 3 : thermal == .serious ? 2 : lowPower ? 1 : 0
+            pressure = thermal == .critical ? 3 : thermal == .serious ? 2 : (thermal == .fair || lowPower ? 1 : 0)
             let hz = driving ? (pressure >= 2 || lowPower ? 30 : 60) : (session.isPaused ? 20 : 30)
             if preset != quality {
                 // The film pass already filters edges. Avoid a second 4x resolve.

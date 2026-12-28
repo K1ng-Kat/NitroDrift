@@ -115,15 +115,14 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     private var pipelines: [Pass: MTLRenderPipelineState] = [:]
     private let lock = NSLock()
     private var frame = Frame()
-    private var draws = 0
+    private var progress = FrameProgress()
 
-    // The pose pass runs once per main image. Reflections and recording
-    // subframes exclude its category. SCNView's didRenderScene callback
-    // can be skipped entirely with a multi-pass SCNTechnique.
+    // Reflections and recording subframes exclude the pose pass.
+    // SceneKit can encode it repeatedly between two display ticks.
     var renderedFrames: Int {
         lock.lock()
         defer { lock.unlock() }
-        return draws
+        return progress.total
     }
 
     init?(scene: SCNScene, buildings: Bool) {
@@ -189,6 +188,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         if rain.isHidden == wet { rain.isHidden = !wet }
         lock.lock()
         if !recording && !exposure.isEmpty { exposure.removeAll() }
+        progress.submit()
         frame = Frame(shutter: shutter, clock: Float(elapsed), streakCount: wet ? drops : 0,
                       camera: [camera.x, camera.y, camera.z, 1],
                       lighting: [mode, signals.x, signals.y, wet ? 1 : 0])
@@ -214,7 +214,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
               let state = pipeline(for: pass, batch: batch) else { return }
         let mvp = simd_float4x4(matrix.scnMatrix4Value)
         lock.lock()
-        if batch == .shutter { draws += 1 }
+        if batch == .shutter { progress.draw() }
         var current = frame
         let images = exposure
         lock.unlock()
