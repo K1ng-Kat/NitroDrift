@@ -8,7 +8,7 @@ struct CarDynamics {
     var x = 0.0
     var z = 35.0
     var heading = 0.0
-    var speed = 0.0
+    var speed = 0.0 // Signed longitudinal metres per second. Reverse is negative.
     var lateralSpeed = 0.0
     var yawRate = 0.0
     var steerAngle = 0.0
@@ -26,6 +26,7 @@ struct CarDynamics {
 
     private var wallHeading: Double?
     private var contactTime = 0.0
+    private var reverseHold = 0.0
 
     struct Frame {
         let x: Double
@@ -69,6 +70,16 @@ struct CarDynamics {
         let steeringInput = clamp(Double((input.right ? 1 : 0) - (input.left ? 1 : 0))
                                   + input.analogSteering, -1, 1)
         let handbrake = input.handbrake || input.gamepadHandbrake
+        // Require a continuous hold *after* the stop. A tap, throttle overlap
+        // or a handbrake drift must never shift into reverse.
+        let wantsReverse = brake >= 0.05 && throttle < 0.05 && !handbrake
+        reverseHold = wantsReverse && speed == 0 ? reverseHold + dt : 0
+        if speed < 0 || (wantsReverse && (gear == -1 || reverseHold >= 0.25)) {
+            return reverseStep(dt: dt, drive: wantsReverse ? brake : 0,
+                               stop: handbrake ? 1 : throttle, steer: steeringInput,
+                               grip: surfaceGrip, streetBounds: streetBounds)
+        }
+        if gear == -1 { gear = 1 }
         let steeringAssist = assist && !handbrake
         let gears = [3.47, 2.17, 1.56, 1.16, 0.87, 0.70]
         let finalDrive = 3.34
@@ -225,6 +236,37 @@ struct CarDynamics {
                      roll: bodyRoll, pitch: bodyPitch, rpm: rpm,
                      gear: gear, lateralG: lateralG, gripUsage: clamp(grip, 0, 1), hitWall: hitWall)
     }
+
+    // Reverse is a low-speed gear. Use the wheelbase and signed velocity
+    // to follow the steering rack without running the forward transmission.
+    private mutating func reverseStep(dt: Double, drive: Double, stop: Double,
+                                      steer: Double, grip: Double, streetBounds: Bool) -> Frame {
+        shiftTime = 0
+        wallHeading = nil
+        let traction = clamp(grip, 0.45, 1)
+        let previous = speed
+        let acceleration = drive > 0 ? -4.2 * traction * drive : (2.6 + 6.5 * stop) * traction
+        speed = clamp(speed + acceleration * dt, -8, 0)
+        gear = speed < 0 || drive > 0 ? -1 : 1
+        rpm = max(875 + 420 * drive, -speed * 485)
+        steerAngle += (0.53 * steer - steerAngle) * (1 - exp(-dt * 10))
+        let limit = min(1.15, traction * gravity / max(1, -speed))
+        yawRate = clamp(speed * tan(steerAngle) / wheelbase, -limit, limit)
+        lateralSpeed = 0
+        heading += yawRate * dt
+        x += sin(heading) * speed * dt
+        z -= cos(heading) * speed * dt
+        let hitWall = streetBounds && resolveWall(dt: dt, steer: steer, throttle: 0)
+        let lateralG = speed * yawRate / gravity
+        let longitudinalG = dt > 0 ? (speed - previous) / (gravity * dt) : 0
+        bodyRoll += (-lateralG * 0.055 - bodyRoll) * (1 - exp(-dt * 5.5))
+        bodyPitch += (clamp(-longitudinalG * 0.055, -0.08, 0.08) - bodyPitch) * (1 - exp(-dt * 4.3))
+        return Frame(x: x, z: z, heading: heading, speed: speed,
+                     steering: steerAngle, slipAngle: 0, roll: bodyRoll, pitch: bodyPitch,
+                     rpm: rpm, gear: gear, lateralG: lateralG,
+                     gripUsage: min(1, hypot(lateralG, longitudinalG) / traction), hitWall: hitWall)
+    }
+
     // Project onto the nearer of the two road strips. A sideswipe still
     // travels along the wall instead of losing both axes of movement.
     private mutating func resolveWall(dt: Double, steer: Double, throttle: Double) -> Bool {
@@ -236,7 +278,9 @@ struct CarDynamics {
         let sideDistance = halfWidth - min(abs(dx), abs(dz))
         let hit = endDistance < 0 || sideDistance < -1e-8
         let steering = abs(steer) > 0.08
-        let stoppedTurn = speed < 0.3 && steering && min(endDistance, sideDistance) < 0.001
+        let backing = gear == -1 || reverseHold > 0
+        if backing { wallHeading = nil }
+        let stoppedTurn = !backing && speed < 0.3 && steering && min(endDistance, sideDistance) < 0.001
         let firstContact = hit && contactTime <= 0
         if hit || wallHeading != nil { contactTime = 0.25 }
         else { contactTime = max(0, contactTime - dt) }
@@ -254,6 +298,14 @@ struct CarDynamics {
             z = clamp(z, -edge, edge)
 
             let angle = atan2(sin(heading - normal), cos(heading - normal))
+            if backing {
+                // The rear struck the wall. Stop the inward motion without
+                // starting a forward auto-turn. Gas can pull straight away.
+                let into = max(0, -cos(angle))
+                speed *= 1 - into * into
+                if speed > -0.1 { speed = 0 }
+                return firstContact
+            }
             if firstContact {
                 // Shed normal speed once, without repeated damage while
                 // waiting for the automatic gearbox to shift down.

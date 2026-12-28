@@ -136,7 +136,6 @@ struct HoldDriveButton: UIViewRepresentable {
         control.isExclusiveTouch = false
         control.isMultipleTouchEnabled = false
         control.isUserInteractionEnabled = true
-        control.accessibilityLabel = label
         control.accessibilityTraits = .button
         return control
     }
@@ -218,6 +217,7 @@ final class RacingTouchControl: UIControl {
         configuredTitle = title
         configuredSymbol = symbol
         configuredTint = tint
+        accessibilityLabel = title == "BRAKE / R" ? "Brake, hold to reverse" : title
         self.tint = tint
         caption.text = title
         iconView.image = UIImage(systemName: symbol)?.withRenderingMode(.alwaysTemplate)

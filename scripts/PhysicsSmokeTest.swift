@@ -31,7 +31,7 @@ struct PhysicsSmoke {
             _ = car.step(dt: dt, input: braking, engine: 1, handling: 1,
                          brakes: 2, carTier: 0, assist: true, boosting: false)
         }
-        precondition(car.speed < previousSpeed * 0.35, "Braking ineffective")
+        precondition(abs(car.speed) < previousSpeed * 0.35, "Braking ineffective")
         precondition(car.x.isFinite && car.z.isFinite && car.heading.isFinite,
                      "Physics must never emit NaN or infinity")
 
@@ -74,7 +74,7 @@ struct PhysicsSmoke {
                 precondition(abs(stop.yawRate) < 1.0,
                              "Regular brake caused runaway yaw at frame \(frame)")
             }
-            precondition(stop.speed < 7, "Foot brake did not stop car")
+            precondition(abs(stop.speed) < 7, "Foot brake did not stop car")
             precondition(abs(stop.heading - originalHeading) < 0.45,
                          "Regular brake swung car sideways")
             precondition(abs(stop.yawRate) < 0.08, "Car still spins while braking")
@@ -211,6 +211,70 @@ struct PhysicsSmoke {
             precondition(abs(corner.x) < 490, "Pinned in map corner")
         }
         print("PASS: wall slides, steering at rest, head-on exits and dead-end corners")
+
+        for hz in [90, 120] {
+            for wet in [false, true] {
+                var c = CarDynamics()
+                c.speed = 12
+                c.gear = 3
+                func drive(_ input: DriverInput, _ steps: Int) {
+                    for _ in 0..<steps {
+                        // The live game takes a zero-duration sample before integrating.
+                        for seconds in [0.0, 1.0 / Double(hz)] {
+                            let state = c.step(dt: seconds, input: input, engine: 0, handling: 1,
+                                               brakes: 0, carTier: 0, assist: true, boosting: false,
+                                               surfaceGrip: wet ? 0.73 : 1.0)
+                            precondition(state.speed >= -8 && state.rpm.isFinite)
+                            precondition(state.speed >= 0 || state.gear == -1)
+                        }
+                    }
+                }
+                var pedal = DriverInput()
+                if wet { pedal.analogBrake = 0.8 } else { pedal.brake = true }
+                for _ in 0..<(hz * 6) where c.speed > 0 { drive(pedal, 1) }
+                precondition(c.speed == 0 && c.gear > 0, "Brake must actually stop before reversing")
+                drive(pedal, hz / 5)
+                precondition(c.speed == 0, "Reverse engaged too early")
+                let stoppedZ = c.z
+                drive(pedal, 4 * hz)
+                precondition(c.z > stoppedZ + 10 && c.speed == -8 && c.gear == -1)
+                let straight = c
+                for sign in [-1.0, 1.0] {
+                    c = straight
+                    pedal.analogSteering = sign
+                    drive(pedal, hz / 2)
+                    precondition(c.heading * sign < -0.1 && c.x * sign > 0.1, "Reverse steering direction")
+                }
+                c = straight
+                drive(DriverInput(), hz / 2)
+                precondition(c.speed > -8 && c.speed < 0, "Must coast on release")
+                drive(gas, 2 * hz)
+                precondition(c.gear > 0 && c.speed > 0, "Gas did not shift back to forward")
+                c.reset()
+                drive(braking, hz / 5)
+                drive(DriverInput(), hz)
+                drive(braking, hz / 5)
+                precondition(c.speed == 0, "Separate brake taps must not accumulate")
+                var overlap = braking
+                overlap.gas = true
+                drive(overlap, hz)
+                precondition(c.speed >= 0 && c.gear > 0)
+                overlap.gas = false
+                overlap.gamepadHandbrake = true
+                drive(overlap, hz)
+                precondition(c.speed == 0 && c.gear > 0, "Handbrake must not engage reverse")
+            }
+        }
+        var backing = CarDynamics()
+        backing.x = 10.9
+        backing.heading = .pi / 2
+        for _ in 0..<180 { _ = streetStep(&backing, braking) }
+        precondition(backing.x < 9 && backing.speed < 0, "Cannot back away from a wall")
+        for _ in 0..<600 { _ = streetStep(&backing, braking) }
+        precondition(backing.x == -10.9 && backing.speed == 0, "Reverse must stop against the opposite wall")
+        for _ in 0..<120 { _ = streetStep(&backing, gas) }
+        precondition(backing.x > -10 && backing.speed > 0 && backing.gear == 1)
+        print("PASS: held brake, analog reverse, steering, pedal release, wall contacts and return to drive")
         print("PASS: acceleration, braking, gears, cornering, wet grip, controller and stability")
     }
 }

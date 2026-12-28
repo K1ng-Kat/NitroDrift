@@ -3,6 +3,21 @@ import Foundation
 @main
 struct FrameBudgetTest {
     static func main() {
+        func target(_ enabled: Bool, _ screen: Int, driving: Bool = true, paused: Bool = false,
+                    lowPower: Bool = false, pressure: Int = 0) -> Int {
+            FrameBudget.targetFPS(highFrameRate: enabled, displayMaximum: screen,
+                                  driving: driving, paused: paused, lowPower: lowPower, pressure: pressure)
+        }
+        precondition(target(false, 120) == 60 && target(true, 120) == 120)
+        precondition(target(true, 60) == 60 && target(true, 0) == 60)
+        precondition(target(true, 144) == 120 && target(true, 90) == 90)
+        precondition(target(true, 120, lowPower: true) == 30)
+        precondition(target(true, 120, pressure: 2) == 30)
+        precondition(target(true, 120, driving: false) == 30 && target(true, 120, paused: true) == 20)
+        var fast = FrameBudget()
+        fast.observe(fps: 60, target: 120, now: 2, minimum: 0, driving: true)
+        precondition(fast.level == 1, "Adapt to the active 120 FPS target")
+        print("PASS: optional 120 FPS, screen limits, menu and power limits")
         var progress = FrameProgress()
         progress.draw()
         precondition(progress.total == 0)

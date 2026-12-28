@@ -109,6 +109,7 @@ final class GameSession: ObservableObject {
     @Published var timeOfDay: StreetTimeOfDay
     @Published var weather: StreetWeatherMode
     @Published var graphicsQuality: GraphicsQuality
+    @Published private(set) var highFrameRateEnabled: Bool
     @Published var screenRefractionEnabled: Bool
     @Published var engineRPM = 900
     @Published var lateralG = 0.0
@@ -162,6 +163,7 @@ final class GameSession: ObservableObject {
 
     init() {
         let s = UserDefaults.standard
+        highFrameRateEnabled = s.bool(forKey: "highFrameRateEnabled")
         timeOfDay = StreetTimeOfDay(rawValue: s.string(forKey: "streetTimeOfDay") ?? "") ?? .night
         weather = StreetWeatherMode(rawValue: s.string(forKey: "streetWeather") ?? "") ?? .dry
         graphicsQuality = GraphicsQuality(rawValue: s.string(forKey: "graphicsQuality") ?? "") ?? (ProcessInfo.processInfo.physicalMemory >= 4_000_000_000 ? .cinematic : .balanced)
@@ -357,6 +359,10 @@ final class GameSession: ObservableObject {
     func setAssist(_ value: Bool) { handlingAssist = value; store.set(value, forKey: "handlingAssist") }
     func setEasyDrive(_ value: Bool) { easyDrive = value; input.clear(); store.set(value, forKey: "easyDrive") }
     func setQuality(_ value: GraphicsQuality) { graphicsQuality = value; store.set(value.rawValue, forKey: "graphicsQuality") }
+    func setHighFrameRate(_ enabled: Bool) {
+        highFrameRateEnabled = enabled
+        store.set(enabled, forKey: "highFrameRateEnabled")
+    }
     func setRefraction(_ enabled: Bool) { screenRefractionEnabled = enabled; store.set(enabled, forKey: "screenRefractionEnabled") }
     func setWeather(_ value: StreetWeatherMode) { weather = value; store.set(value.rawValue, forKey: "streetWeather") }
     func setTimeOfDay(_ value: StreetTimeOfDay) { timeOfDay = value; store.set(value.rawValue, forKey: "streetTimeOfDay") }

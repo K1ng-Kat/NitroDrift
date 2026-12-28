@@ -1,15 +1,89 @@
-// Compiled into the CI simulator build only. Each capture uses the actual
-// city, material shaders, light grids and render passes, with no HUD overlay.
+// Compiled into the CI simulator build only. The live probes exercise the
+// HUD and Settings. The separate scene captures use the same city without UI.
 import UIKit
 import SceneKit
 
 enum NightLightingShots {
     static var started: CFTimeInterval = 0
 
+    /// Leave each live view on screen until simctl has taken its screenshot.
+    static func controls(_ session: GameSession, world: DrivingWorld, view: SCNView, link: CADisplayLink) {
+        let directory = URL.documentsDirectory
+        func mark(_ name: String) {
+            try! Data([1]).write(to: directory.appending(path: name), options: .atomic)
+        }
+        func seen(_ name: String) -> Bool {
+            FileManager.default.fileExists(atPath: directory.appending(path: name).path)
+        }
+        func brakePedal(_ node: UIView) -> RacingTouchControl? {
+            if let pedal = node as? RacingTouchControl, pedal.accessibilityLabel == "Brake, hold to reverse" {
+                return pedal
+            }
+            for child in node.subviews {
+                if let pedal = brakePedal(child) { return pedal }
+            }
+            return nil
+        }
+        session.phase = .settings
+        session.setHighFrameRate(false)
+        precondition(!GameSession().highFrameRateEnabled)
+        session.setHighFrameRate(true)
+        precondition(GameSession().highFrameRateEnabled)
+        session.easyDrive = false
+        var pedal: RacingTouchControl?
+        var stage = 0
+        var stopZ = 0.0
+        let probe = Timer(timeInterval: 0.1, repeats: true) { timer in
+            guard let window = view.window else { return }
+            switch stage {
+            case 0 where world.renderedFrames >= 3:
+                mark("settings-ready")
+                stage = 1
+            case 1 where seen("settings-seen"):
+                session.start(.freeRide)
+                session.input.gas = true
+                stage = 2
+            case 2 where session.speedKPH >= 12:
+                guard let button = brakePedal(window) else { return }
+                let maxHz = window.windowScene?.screen.maximumFramesPerSecond ?? 60
+                let target = view.preferredFramesPerSecond
+                precondition(target == 30 || target == min(120, maxHz))
+                precondition(link.preferredFrameRateRange.preferred == Float(target))
+                NSLog("ND-PERF 120 FPS enabled, display %d Hz, target %d FPS", maxHz, target)
+                session.input.gas = false
+                pedal = button
+                button.holdForProbe()
+                precondition(session.input.brake)
+                stage = 3
+            case 3 where session.gear < 0:
+                stopZ = session.playerZ
+                stage = 4
+            case 4 where session.playerZ > stopZ + 4 && session.speedKPH > 6:
+                guard pedal?.accessibilityLabel == "REVERSE" else { return }
+                precondition(session.input.brake && session.gear == -1)
+                mark("reverse-ready")
+                stage = 5
+            case 5 where seen("reverse-seen"):
+                pedal?.release()
+                precondition(!session.input.brake)
+                session.input.gas = true
+                stage = 6
+            case 6 where session.gear == 1 && session.speedKPH >= 6:
+                timer.invalidate()
+                NSLog("ND-PERF PASS held brake moved the car backwards, gas returned to forward")
+                mark("controls-done")
+            default: break
+            }
+        }
+        RunLoop.main.add(probe, forMode: .common)
+    }
+
     // Only the disposable CI build has this probe. Count SCNView frames in
     // real time rather than inferring performance from simulated steps.
     static func drive(_ host: GameSceneView.Coordinator, world: DrivingWorld, view: SCNView) {
         let session = host.session
+        precondition(session.highFrameRateEnabled, "120 FPS preference lost on relaunch")
+        let maxHz = min(120, view.window?.windowScene?.screen.maximumFramesPerSecond ?? 60)
         let directory = URL.documentsDirectory
         var first: Double?
         var last = 0.0
@@ -52,7 +126,7 @@ enum NightLightingShots {
             report(String(format: "%.1f seconds  %.2f unique frames/s  %d frames  scale %.3f  %d km/h  roll %.6f",
                           time, fps, total, Double(view.contentScaleFactor), session.speedKPH, Double(maxRoll)))
             precondition(total > count && maxRoll < 0.001)
-            precondition(fps <= 62, "Counted repeated draws as game frames")
+            precondition(fps <= Double(maxHz + 2), "Counted repeated draws as game frames")
             last = time
             count = total
             logged += 1
@@ -232,6 +306,22 @@ enum NightLightingShots {
         world.advance(1.0 / 60, session: test)
         verifyChase()
         take("reset", dt: nil)
+        for _ in 0..<36 { world.advance(0.05, session: test) }
+        // The gamepad left trigger must override Easy Drive. Reverse travel
+        // earns no sprint distance, and releasing restores automatic gas.
+        test.easyDrive = true
+        test.start(.sprint)
+        test.input.analogBrake = 0.8
+        for _ in 0..<240 { world.advance(1.0 / 120, session: test) }
+        precondition(test.gear == -1 && test.speedKPH > 0 && car.position.z > 37)
+        precondition(test.sprintDistance == 0)
+        verifyChase()
+        take("reverseTrigger", dt: nil)
+        test.input.analogBrake = 0
+        for _ in 0..<240 { world.advance(1.0 / 120, session: test) }
+        precondition(test.gear == 1 && test.speedKPH > 0 && test.sprintDistance > 0)
+        test.easyDrive = false
+        test.start(.freeRide)
         for _ in 0..<36 { world.advance(0.05, session: test) }
         take("back")
     }

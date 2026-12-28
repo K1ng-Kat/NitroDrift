@@ -127,7 +127,7 @@ final class DrivingWorld {
         } else {
             rivalGhost.isHidden = true
         }
-        let brake = session.input.brake || session.input.analogBrake > 0.1
+        let brake = isBraking(session.input, easyDrive: session.easyDrive)
         let power: Float = session.timeOfDay == .night ? (brake ? 2 : 1) : 0
         if lampState != power {
             paintMaterial.setValue(power, forKey: "ndNightBrake")
@@ -143,7 +143,7 @@ final class DrivingWorld {
             cameraLookTarget.z += dz
         }
         updateCamera(delta, session: session, snap: reset)
-        let shutter = film.update(eye: camera, dt: dt, session: session, speed: velocity)
+        let shutter = film.update(eye: camera, dt: dt, session: session, speed: abs(velocity))
         city?.update(camera: camera.position, time: session.timeOfDay,
                      wet: session.weather == .rain, signals: streets.citySignals.lenses,
                      elapsed: elapsed, quality: session.graphicsQuality,
@@ -297,6 +297,15 @@ final class DrivingWorld {
         vehicleVisual.eulerAngles = SCNVector3Zero
     }
 
+    private func isBraking(_ input: DriverInput, easyDrive: Bool) -> Bool {
+        // In reverse it is the forward pedal that slows the car.
+        if dynamics.gear < 0 {
+            return input.gas || input.analogThrottle > 0.1 ||
+                (easyDrive && !input.brake && input.analogBrake < 0.05)
+        }
+        return input.brake || input.analogBrake > 0.1
+    }
+
     private func simulate(_ dt: Double, session: GameSession) {
         var input = session.input
         // Asphalt-inspired simplified layout: steering/brake/drift/nitro
@@ -332,8 +341,9 @@ final class DrivingWorld {
         positionX = dynamics.x
         positionZ = dynamics.z
         heading = dynamics.heading
-        velocity = max(0, dynamics.speed)
-        tireSpray.update(wet: session.weather == .rain, speed: velocity,
+        // Keep the sign for wheel spin, collision speed, boost and race progress.
+        velocity = dynamics.speed
+        tireSpray.update(wet: session.weather == .rain, speed: abs(velocity),
                          quality: session.graphicsQuality)
 
         let impact = streets.advance(dt, x: positionX, z: positionZ, speed: velocity, session: session)
@@ -343,7 +353,7 @@ final class DrivingWorld {
             velocity = dynamics.speed
         }
 
-        car.position = SCNVector3(Float(positionX), Float(0.012 + sin(elapsed * 12) * min(velocity, 24) * 0.00035), Float(positionZ))
+        car.position = SCNVector3(Float(positionX), Float(0.012 + sin(elapsed * 12) * min(abs(velocity), 24) * 0.00035), Float(positionZ))
         // Heading belongs to the world-facing root, not the rolling body.
         // Decoupling them prevents apparent sideways turns and tilt.
         car.eulerAngles = SCNVector3(0, Float(-heading), 0)
@@ -355,7 +365,7 @@ final class DrivingWorld {
             if index < 2 { wheel.eulerAngles.y = Float(frame.steering * 0.90) }
         }
 
-        let braking = input.brake || input.analogBrake > 0.1
+        let braking = isBraking(input, easyDrive: session.easyDrive)
         for lamp in brakeLights {
             lamp.emission.intensity = displayedTimeOfDay == .night ? (braking ? 11 : 6) : (braking ? 3.5 : 1.4)
         }
@@ -369,7 +379,7 @@ final class DrivingWorld {
 
         let slip = abs(frame.slipAngle)
         tireTrails.update(dt: dt, x: positionX, z: positionZ, heading: heading,
-                          speed: velocity, slip: frame.slipAngle, yaw: dynamics.yawRate)
+                          speed: abs(velocity), slip: frame.slipAngle, yaw: dynamics.yawRate)
         driftElapsed += dt
         if velocity > 13 && slip > 0.075 && driftElapsed > 0.25 {
             let score = Int(velocity * min(0.4, slip) * 1.8)
@@ -398,7 +408,7 @@ final class DrivingWorld {
                 let relative = atan2(sin(difference), cos(difference))
                 session.nextGateDirection = relative > 0.45 ? "↗" : relative < -0.45 ? "↖" : "↑"
             }
-            session.speedKPH = Int((velocity * 3.6).rounded())
+            session.speedKPH = Int((abs(velocity) * 3.6).rounded())
             session.nitro = currentNitro
             session.gear = frame.gear
             session.engineRPM = Int(frame.rpm)

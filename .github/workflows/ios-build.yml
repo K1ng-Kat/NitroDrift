@@ -51,6 +51,12 @@ jobs:
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]')
         run: |
           cp scripts/NightLightingShots.swift NitroDrift/Rendering/
+          cat >> NitroDrift/UI/SharedViews.swift <<'SWIFT'
+
+          extension RacingTouchControl {
+              func holdForProbe() { setDown(true) }
+          }
+          SWIFT
           python3 - <<'PY'
           from pathlib import Path
           file = Path("NitroDrift/Rendering/GameSceneView.swift")
@@ -68,6 +74,9 @@ jobs:
                       }
           """ + attach)
           source = source.replace(start, start + """
+                      if ProcessInfo.processInfo.arguments.contains("-ndControlViews"), let link = displayLink {
+                          NightLightingShots.controls(session, world: world, view: view, link: link)
+                      }
                       if ProcessInfo.processInfo.arguments.contains("-ndAutomatedDrive") {
                           NightLightingShots.drive(self, world: world, view: view)
                       }""")
@@ -75,7 +84,7 @@ jobs:
           PY
       - name: Build for iOS Simulator
         run: |
-          set -o pipefail
+          set -eo pipefail
           xcodebuild \
             -project NitroDrift.xcodeproj \
             -target NitroDrift \
@@ -83,6 +92,11 @@ jobs:
             -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' \
             CODE_SIGNING_ALLOWED=NO build
+          python3 - <<'PY'
+          import plistlib
+          with open("build/Debug-iphonesimulator/NitroDrift.app/Info.plist", "rb") as f:
+              assert plistlib.load(f).get("CADisableMinimumFrameDurationOnPhone") is True
+          PY
 
       - name: Launch Ultra Rain in iPhone simulator
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]')
@@ -114,6 +128,26 @@ jobs:
           tail -80 "$RUNNER_TEMP/night.log" || true
           cp "$DATA/Documents"/pbr-*.png "$RUNNER_TEMP/" || true
           xcrun simctl terminate "$DEVICE" com.kingkat.NitroDrift || true
+          xcrun simctl launch --stderr="$RUNNER_TEMP/controls.log" "$DEVICE" com.kingkat.NitroDrift \
+            -streetWeather Rain -ndControlViews
+          wait_for_capture() {
+            for attempt in {1..60}; do
+              if [[ -s "$DATA/Documents/$1" ]]; then return 0; fi
+              sleep 1
+            done
+            tail -60 "$RUNNER_TEMP/controls.log" || true
+            echo "Missing simulator signal $1"
+            return 1
+          }
+          for screen in settings reverse; do
+            wait_for_capture "$screen-ready"
+            sleep 1
+            xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/pbr-live-$screen.png"
+            touch "$DATA/Documents/$screen-seen"
+          done
+          wait_for_capture controls-done
+          tail -30 "$RUNNER_TEMP/controls.log" || true
+          xcrun simctl terminate "$DEVICE" com.kingkat.NitroDrift
           xcrun simctl launch --stderr="$RUNNER_TEMP/rain.log" "$DEVICE" com.kingkat.NitroDrift \
             -streetWeather Rain -graphicsQuality ultra -screenRefractionEnabled YES -ndAutomatedDrive
           for attempt in {1..90}; do

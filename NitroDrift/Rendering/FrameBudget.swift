@@ -18,6 +18,14 @@ struct FrameProgress {
 /// Use the rate of distinct rendered updates for feedback.
 /// Only change the 3D drawable size. SwiftUI and touch coordinates stay native.
 struct FrameBudget {
+    static func targetFPS(highFrameRate: Bool, displayMaximum: Int, driving: Bool,
+                          paused: Bool, lowPower: Bool, pressure: Int) -> Int {
+        if paused { return 20 }
+        if !driving || lowPower || pressure >= 2 { return 30 }
+        let limit = displayMaximum > 0 ? displayMaximum : 60
+        return min(highFrameRate ? 120 : 60, limit)
+    }
+
     private(set) var level = 0
     private var slowWindows = 0
     private var fastWindows = 0

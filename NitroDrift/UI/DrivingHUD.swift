@@ -50,7 +50,7 @@ struct DrivingHUD: View {
                                               weight: .black, design: .rounded))
                                 .monospacedDigit()
                                 .contentTransition(.numericText())
-                            Text("KM/H  G\(session.gear)")
+                            Text(session.gear < 0 ? "KM/H  R" : "KM/H  G\(session.gear)")
                                 .font(.system(size: 9, weight: .heavy, design: .monospaced))
                                 .foregroundStyle(.white.opacity(0.75))
                             Text("\(session.engineRPM) RPM")
@@ -64,7 +64,8 @@ struct DrivingHUD: View {
                         Spacer(minLength: 2)
 
                         HStack(alignment: .bottom, spacing: spacing) {
-                            HoldDriveButton(label: "BRAKE", symbol: "minus.circle.fill",
+                            HoldDriveButton(label: session.gear < 0 ? "REVERSE" : "BRAKE / R",
+                                            symbol: session.gear < 0 ? "arrow.down.circle.fill" : "minus.circle.fill",
                                             color: NitroTheme.orange,
                                             width: pedalWidth, height: controlHeight,
                                             onPressed: { session.input.brake = $0 })

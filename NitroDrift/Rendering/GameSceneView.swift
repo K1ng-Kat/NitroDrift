@@ -46,6 +46,7 @@ struct GameSceneView: UIViewRepresentable {
         private var sampleFrames = 0
         private var target = 0
         private var activeDrive = false
+        private var highFrameRate = false
         private var pressure = 0
         private var lowPower = false
         private var quality: GraphicsQuality?
@@ -178,13 +179,19 @@ struct GameSceneView: UIViewRepresentable {
             let preset = session.graphicsQuality
             let elapsed = now - sampleTime
             let changed = quality != preset || viewport != view.bounds.size || activeDrive != driving
+                || highFrameRate != session.highFrameRateEnabled
             guard force || changed || elapsed >= 2 || sampleTime == 0 else { return }
             let rendered = world?.renderedFrames ?? 0
             let process = ProcessInfo.processInfo
             let thermal = process.thermalState
             lowPower = process.isLowPowerModeEnabled
             pressure = thermal == .critical ? 3 : thermal == .serious ? 2 : (thermal == .fair || lowPower ? 1 : 0)
-            let hz = driving ? (pressure >= 2 || lowPower ? 30 : 60) : (session.isPaused ? 20 : 30)
+            highFrameRate = session.highFrameRateEnabled
+            let screen = view.window?.windowScene?.screen
+            let hz = FrameBudget.targetFPS(highFrameRate: highFrameRate,
+                                           displayMaximum: screen?.maximumFramesPerSecond ?? 60,
+                                           driving: driving, paused: session.isPaused,
+                                           lowPower: lowPower, pressure: pressure)
             if preset != quality {
                 // The film pass already filters edges. Avoid a second 4x resolve.
                 view.antialiasingMode = preset == .balanced ? .none : .multisampling2X
@@ -198,10 +205,15 @@ struct GameSceneView: UIViewRepresentable {
             sampleTime = now
             activeDrive = driving
             viewport = view.bounds.size
-            target = hz
             if view.preferredFramesPerSecond != hz { view.preferredFramesPerSecond = hz }
-            if displayLink?.preferredFramesPerSecond != hz { displayLink?.preferredFramesPerSecond = hz }
-            let native = view.window?.screen.scale ?? view.traitCollection.displayScale
+            if force || target != hz {
+                // Match the simulation clock to SceneKit. ProMotion can step
+                // down between 120 and 60 when a frame takes longer to draw.
+                displayLink?.preferredFrameRateRange = CAFrameRateRange(
+                    minimum: Float(min(60, hz)), maximum: Float(hz), preferred: Float(hz))
+            }
+            target = hz
+            let native = screen?.scale ?? view.traitCollection.displayScale
             let pixels: Double = preset == .ultra ? 2_200_000 : preset == .cinematic ? 1_600_000 : 1_080_000
             let scale = budget.scale(width: Double(viewport.width), height: Double(viewport.height),
                                      native: Double(native), pixels: pixels)

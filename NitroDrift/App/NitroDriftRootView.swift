@@ -247,6 +247,17 @@ struct NitroDriftRootView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 13) {
                     header("SETTINGS")
+                    Toggle(isOn: Binding(get: { session.highFrameRateEnabled },
+                                         set: { session.setHighFrameRate($0) })) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("120 FPS")
+                            Text("Up to 120 FPS on supported displays. Uses more battery.")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.white.opacity(0.7))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .tint(NitroTheme.cyan)
                     Toggle("Haptic feedback", isOn: Binding(
                         get: { session.hapticsEnabled },
                         set: { session.setHaptics($0) }
@@ -262,7 +273,7 @@ struct NitroDriftRootView: View {
                         set: { session.setEasyDrive($0) }
                     ))
                     .tint(NitroTheme.cyan)
-                    Text("Asphalt-style: steer, brake, drift and boost without holding Gas. Turn off for full manual throttle.")
+                    Text("Hold Brake after stopping to reverse. With Easy Drive on, release Brake to drive forward again.")
                         .font(.system(size: 11))
                         .foregroundStyle(.white.opacity(0.7))
                     Toggle("Handling assist", isOn: Binding(get: { session.handlingAssist },
