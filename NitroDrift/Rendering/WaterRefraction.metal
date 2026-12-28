@@ -196,7 +196,9 @@ fragment half4 ndAirMarch(NDWaterQuadOut in [[stage_in]],
 static float3 ndCompositeAir(float3 color, float2 uv, depth2d<float> depthSampler,
                              texture2d<float> airSampler) {
     constexpr sampler pointZ(coord::normalized, address::clamp_to_edge, filter::nearest);
-    float z = ndAirDepth(depthSampler.sample(pointZ, uv));
+    // Sky and geometry beyond the last slice share a complete ray.
+    // Treat them alike so distant cables still receive the full haze.
+    float z = min(ndAirDepth(depthSampler.sample(pointZ, uv)), ndSliceZ(63.0));
     if (z <= 3.5) return color;
     float2 size = float2(airSampler.get_width(), airSampler.get_height());
     float2 q = uv * size - 0.5;
@@ -206,14 +208,17 @@ static float3 ndCompositeAir(float3 color, float2 uv, depth2d<float> depthSample
     for (uint i = 0; i < 4; ++i) {
         float2 stepUV = float2(i & 1, i >> 1);
         float2 tap = (floor(q) + stepUV + 0.5) / size;
-        float sampleZ = ndAirDepth(depthSampler.sample(pointZ, tap));
+        float sampleZ = min(ndAirDepth(depthSampler.sample(pointZ, tap)), ndSliceZ(63.0));
         float2 weight = mix(1.0 - f, f, stepUV);
         float agreement = abs(sampleZ - z) / max(0.6, 0.08 * z);
         float w = weight.x * weight.y / (1.0 + agreement * agreement * 4.0);
         sum += airSampler.sample(pointZ, tap) * w;
         total += w;
     }
-    float4 medium = sum / max(total, 0.008);
+    // When a subpixel edge misses all four taps, suppress light
+    // leakage on nearby objects, then ease out that guard in the distance.
+    float floorWeight = mix(0.008, 0.00001, smoothstep(18.0, 55.0, z));
+    float4 medium = sum / max(total, floorWeight);
     return color * (1.0 - medium.a) + medium.rgb;
 }
 

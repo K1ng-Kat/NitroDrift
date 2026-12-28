@@ -131,7 +131,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     func update(camera: SCNVector3, time: StreetTimeOfDay, wet: Bool, signals: SIMD2<Float>,
                 elapsed: Double, quality: GraphicsQuality) {
         let mode: Float = time == .day ? 0 : time == .sunset ? 1 : 2
-        let drops = quality == .ultra ? 5400 : quality == .cinematic ? 4100 : 3000
+        let drops = quality == .ultra ? 6800 : quality == .cinematic ? 5200 : 3500
         let hideVolume = time != .night
         if volume.isHidden != hideVolume { volume.isHidden = hideVolume }
         if rain.isHidden == wet { rain.isHidden = !wet }

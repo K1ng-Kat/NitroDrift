@@ -75,6 +75,9 @@ enum NightLightingShots {
         take("cones", SCNVector3(3, 2.1, 51), SCNVector3(10, 3.9, 37))
         take("still", SCNVector3(3, 2.1, 51), SCNVector3(10, 3.9, 37), dt: 0)
         take("fall", SCNVector3(3, 2.1, 51), SCNVector3(10, 3.9, 37), dt: 0.025)
+        take("shaft", SCNVector3(3, 2.2, 26), SCNVector3(10, 4.0, 39))
+        take("head", SCNVector3(6.5, 1.35, 30.2), SCNVector3(0, 0.94, 33.8))
+        take("haze", SCNVector3(3, 1.45, 55), SCNVector3(9, 2.4, 34))
         test.input.brake = true
         take("brake", SCNVector3(-2, 1.45, 41), SCNVector3(0, 0.64, 35))
         test.input.brake = false

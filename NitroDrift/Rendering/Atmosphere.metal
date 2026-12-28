@@ -48,12 +48,12 @@ static float3 ndIncidentLight(float3 p, float3 ray, texture2d<float> fixtures,
             float4 bulb = fixtures.read(addr + uint2(1, 0));
             if (bulb.w == 3.0 || bulb.w == 4.0) {
                 // A narrow hot core and a wider penumbra beneath the arm.
-                float radius = 0.24 + max(0.0, d.y) * (bulb.w == 3.0 ? 0.54 : 0.36);
+                float radius = 0.26 + max(0.0, d.y) * (bulb.w == 3.0 ? 0.43 : 0.36);
                 float rho = length(d.xz) / radius;
-                float cone = 1.0 - smoothstep(0.42, 1.0, rho);
+                float cone = 1.0 - smoothstep(0.56, 1.0, rho);
                 cone += 0.42 * (1.0 - smoothstep(0.0, 0.52, rho));
                 cone *= smoothstep(-0.08, 0.22, d.y);
-                float pool = cone * (bulb.w == 3.0 ? 51.0 : 8.0) / (4.6 + d2);
+                float pool = cone * (bulb.w == 3.0 ? 120.0 : 10.0) / (5.5 + d2);
                 energy += bulb.rgb * (pool + 0.72 / (0.35 + 2.5 * d2)) * (1.0 - smoothstep(82.0, 115.0, d2));
             } else if (d2 < 28.0) {
                 float fade = 1.0 - smoothstep(2.0, 28.0, d2);
@@ -84,12 +84,12 @@ static float3 ndIncidentLight(float3 p, float3 ray, texture2d<float> fixtures,
             if (z < 0.0 || z > lens.w) continue;
             float side = dot(delta, float2(-car.w, car.z));
             // Paired, dipped elliptic beams, following each vehicle's yaw.
-            float2 dx = (side + float2(-lens.x, lens.x)) / (0.15 + 0.23 * z);
-            float dy = (p.y - lens.y + 0.042 * z) / (0.13 + 0.123 * z);
+            float2 dx = (side + float2(-lens.x, lens.x)) / (0.20 + 0.158 * z);
+            float dy = (p.y - lens.y + 0.033 * z) / (0.14 + 0.090 * z);
             float2 lobes = 1.0 - smoothstep(float2(0.04), float2(1.0), dx * dx + dy * dy);
             float phase = 0.76 + 0.95 * saturate(-dot(ray.xz, car.zw));
             float beam = (lobes.x + lobes.y) * phase * (1.0 - smoothstep(4.0, lens.w, z));
-            energy += float3(0.64, 0.83, 1.0) * beam * 2.85 / (1.0 + 0.014 * z * z);
+            energy += float3(0.64, 0.83, 1.0) * beam * 5.8 / (1.0 + 0.014 * z * z);
         }
     }
     return energy;
@@ -159,16 +159,16 @@ vertex RainOut ndStreakVertex(uint vertexID [[vertex_id]], uint id [[instance_id
     if (fade <= 0.0) return out;
     float3 ray = (p-eye) / max(0.01, d);
     float4 a = frame.viewProjection * float4(p, 1);
-    float4 b = frame.viewProjection * float4(p - wind * (0.012 + 0.007 * r.y), 1);
+    float4 b = frame.viewProjection * float4(p - wind * (0.014 + 0.008 * r.y), 1);
     if (min(a.w, b.w) < 0.1 || any(abs(a.xy) > a.w * 1.25)) return out;
     float2 line = (b.xy / b.w - a.xy / a.w) * frame.viewport.xy;
     float2 perp = float2(-line.y, line.x) / max(0.02, length(line));
     float width = clamp(frame.viewport.y * 0.014 / d, 0.80, 1.64);
     out.position = vertexID < 2 ? a : b;
     out.position.xy += perp * out.uv.x * width * 2.0 * out.position.w / frame.viewport.xy;
-    float3 sky = frame.mode > 1.5 ? float3(0.027, 0.042, 0.077) : float3(0.12, 0.14, 0.18);
+    float3 sky = frame.mode > 1.5 ? float3(0.032, 0.052, 0.086) : float3(0.12, 0.14, 0.18);
     float3 light = frame.mode > 1.5 ? ndIncidentLight(p, ray, fixtures, vehicles) : float3(0);
-    out.light = half3((sky + min(light * 0.31, 1.8)) * fade * (0.58 + 0.62 * r.x));
+    out.light = half3((sky + min(light * 0.58, 2.0)) * fade * (0.58 + 0.62 * r.x));
     return out;
 }
 
