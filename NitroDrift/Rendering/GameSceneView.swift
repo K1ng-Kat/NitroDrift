@@ -201,7 +201,8 @@ struct GameSceneView: UIViewRepresentable {
             let elapsed = now - sampleTime
             // Resolve a missed launch budget in the first few seconds instead
             // of spending six seconds stepping down at the cruising cadence.
-            let interval = driving && session.raceElapsed < 3 ? 0.75 : 2.0
+            let menu = session.phase == .menu
+            let interval = menu || (driving && session.raceElapsed < 3) ? 0.75 : 2.0
             let changed = quality != preset || viewport != view.bounds.size || activeDrive != driving
                 || highFrameRate != session.highFrameRateEnabled
             guard force || changed || elapsed >= interval || sampleTime == 0 else { return }
@@ -223,8 +224,9 @@ struct GameSceneView: UIViewRepresentable {
                 budget = FrameBudget()
             }
             let valid = !force && !changed && sampleTime > 0 && target == hz && elapsed >= interval
+                && (driving ? session.isDriveReady : sampleFrames > 0)
             let fps = valid ? Double(rendered - sampleFrames) / elapsed : 0
-            budget.observe(fps: fps, target: hz, now: now, minimum: pressure, driving: driving)
+            budget.observe(fps: fps, target: hz, now: now, minimum: pressure, driving: driving, menu: menu)
             sampleFrames = rendered
             sampleTime = now
             activeDrive = driving
@@ -267,6 +269,10 @@ struct GameSceneView: UIViewRepresentable {
                 pendingDrive = nil
                 sampleFrames = drawn
                 sampleTime = now
+                // The staged image already contains the stationary car's
+                // light grid and chase reflection, regardless of compile time.
+                lastAuxiliaryFrame = drawn
+                lastAuxiliaryTime = now
                 dt = 1.0 / Double(target)
                 session.isDriveReady = true
             }

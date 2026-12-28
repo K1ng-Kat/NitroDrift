@@ -17,6 +17,22 @@ struct FrameBudgetTest {
         var fast = FrameBudget()
         fast.observe(fps: 60, target: 120, now: 2, minimum: 0, driving: true)
         precondition(fast.level == 1, "Adapt to the active 120 FPS target")
+        var severe = FrameBudget()
+        severe.observe(fps: 17, target: 60, now: 0.75, minimum: 0, driving: true)
+        precondition(severe.level == 3, "Severe overload should require only one resize")
+        for samples in [[30.0,30.0], [18,30], [30,18], [18,0], [19,21]] {
+            var warm = FrameBudget()
+            for (i, fps) in samples.enumerated() {
+                warm.observe(fps: fps, target: 30, now: Double(i), minimum: 0, driving: false, menu: true)
+            }
+            precondition(warm.level == 0)
+            warm.observe(fps: 0, target: 60, now: 2, minimum: 0, driving: true)
+            precondition(warm.level == (samples == [19,21] ? 3 : 0))
+            for t in 1...30 {
+                warm.observe(fps: 60, target: 60, now: Double(t * 2 + 2), minimum: 0, driving: true)
+            }
+            precondition(warm.level == 0, "Recover full quality when load settles")
+        }
         print("PASS: optional 120 FPS, screen limits, menu and power limits")
         var progress = FrameProgress()
         progress.draw()

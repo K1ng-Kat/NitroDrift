@@ -61,6 +61,17 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
                     data.add(kit, at: center)
                 }
             }
+            if buildings {
+                for edge in 0..<4 {
+                    for road in stride(from: -450, through: 450, by: 150) {
+                        let kit = CityArchitecture(perimeter: edge, road: road)
+                        let end: Float = edge < 2 ? 500 : -500
+                        let center: SIMD2<Float> = edge % 2 == 0 ? [Float(road), end] : [end, Float(road)]
+                        grid.add(kit.boxes, block: center)
+                        data.append(kit.boxes, at: center, count: kit.boxes.count, round: false)
+                    }
+                }
+            }
             guard let parts = InstancedMesh.buffer(data.parts, on: gpu) else { return nil }
             instances = parts
             sections = data.sections
@@ -150,7 +161,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         super.init()
         if let fixed = ready.fixtures { lights = NightLighting(device: gpu, fixtures: fixed) }
         node.name = "generated-city"
-        node.boundingBox = (SCNVector3(-465, 0, -465), SCNVector3(465, 166, 465))
+        node.boundingBox = (SCNVector3(-590, 0, -590), SCNVector3(590, 166, 590))
         node.castsShadow = false
         node.rendererDelegate = self
         scene.rootNode.addChildNode(node)

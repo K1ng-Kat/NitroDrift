@@ -34,6 +34,7 @@ enum NightLightingShots {
         var stage = 0
         var stopZ = 0.0
         var driveStart = 0.0
+        var menuStart = 0.0
         let probe = Timer(timeInterval: 0.1, repeats: true) { timer in
             guard let window = view.window else { return }
             switch stage {
@@ -41,6 +42,10 @@ enum NightLightingShots {
                 mark("settings-ready")
                 stage = 1
             case 1 where seen("settings-seen"):
+                session.phase = .menu
+                menuStart = CACurrentMediaTime()
+                stage = -1
+            case -1 where CACurrentMediaTime() - menuStart >= 2.5:
                 session.start(.freeRide)
                 driveStart = CACurrentMediaTime()
                 session.input.gas = true
@@ -282,6 +287,8 @@ enum NightLightingShots {
         test.weather = .rain
         take("chase")
         verifyChase()
+        take("perimeter", SCNVector3(0, 2.45, -478), SCNVector3(0, 2, -500))
+        take("perimeterTurn", SCNVector3(-5, 2.45, -493), SCNVector3(8, 2, -500))
         take("wetLamps", SCNVector3(-3, 9, 53), SCNVector3(8, 0.2, 34))
         take("beams", SCNVector3(7, 1.4, 23), SCNVector3(0, 1.35, 33))
         take("cones", SCNVector3(3, 2.1, 51), SCNVector3(10, 3.9, 37))

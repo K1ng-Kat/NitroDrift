@@ -24,7 +24,7 @@ struct NitroDriftRootView: View {
 
                 switch session.phase {
                 case .menu:
-                    menu.transition(.opacity)
+                    menu(height: size.size.height).transition(.opacity)
                 case .garage:
                     garage.transition(.opacity)
                 case .settings:
@@ -64,43 +64,51 @@ struct NitroDriftRootView: View {
         }
     }
 
-    private var menu: some View {
-        HStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 9) {
+    private func menu(height: CGFloat) -> some View {
+        let compact = height < 460
+        let buttonHeight: CGFloat = compact ? 44 : 52
+        let options = VStack(alignment: .leading, spacing: compact ? 5 : 9) {
+            if height >= 367 {
                 Text("THE STREETS ARE YOURS")
                     .font(.system(size: 11, weight: .black, design: .rounded))
                     .tracking(3)
                     .foregroundStyle(NitroTheme.orange)
+            }
 
-                NitroLogo()
+            NitroLogo(compact: height < 340)
 
+            if height >= 390 {
                 Text("Build your ride. Own the night.")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.white.opacity(0.78))
-
-                Spacer(minLength: 8)
-
-                NitroButton(title: "Free ride", symbol: "steeringwheel", highlighted: true) {
-                    session.start(.freeRide)
-                }
-                NitroButton(title: "Race events", symbol: "flag.checkered") {
-                    setMenuPhase(.events)
-                }
-                NitroButton(title: "My garage", symbol: "car.side.fill") {
-                    setMenuPhase(.garage)
-                }
-                NitroButton(title: "Online / rankings", symbol: "network") {
-                    setMenuPhase(.leaderboard)
-                    online.authenticate()
-                }
-                NitroButton(title: "Settings", symbol: "gearshape.fill") {
-                    setMenuPhase(.settings)
-                }
             }
+            if !compact { Spacer(minLength: 8) }
+
+            NitroButton(title: "Free ride", symbol: "steeringwheel", highlighted: true, minimumHeight: buttonHeight) {
+                session.start(.freeRide)
             }
-            .scrollIndicators(.hidden)
-            .frame(width: 298)
+            NitroButton(title: "Race events", symbol: "flag.checkered", minimumHeight: buttonHeight) {
+                setMenuPhase(.events)
+            }
+            NitroButton(title: "My garage", symbol: "car.side.fill", minimumHeight: buttonHeight) {
+                setMenuPhase(.garage)
+            }
+            NitroButton(title: "Online / rankings", symbol: "network", minimumHeight: buttonHeight) {
+                setMenuPhase(.leaderboard)
+                online.authenticate()
+            }
+            NitroButton(title: "Settings", symbol: "gearshape.fill", minimumHeight: buttonHeight) {
+                setMenuPhase(.settings)
+            }
+        }
+        // Don't make Free Ride wait for a scroll gesture on phones where
+        // the five buttons already fit in the landscape safe area.
+        return HStack(alignment: .top) {
+            ViewThatFits(in: .vertical) {
+                options.fixedSize(horizontal: false, vertical: true)
+                ScrollView { options }.scrollBounceBehavior(.basedOnSize)
+            }
+            .frame(width: min(298, max(264, height * 0.73)))
 
             Spacer()
 
@@ -115,7 +123,7 @@ struct NitroDriftRootView: View {
             }
         }
         .padding(.horizontal, 25)
-        .padding(.vertical, 15)
+        .padding(.vertical, compact ? 10 : 15)
     }
 
     private var garage: some View {

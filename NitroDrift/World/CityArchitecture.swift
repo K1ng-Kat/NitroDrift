@@ -55,6 +55,38 @@ final class CityArchitecture {
         }
     }
 
+    /// Close the view past each of the 28 dead ends. Keep the street and
+    /// the existing automatic turnaround at 497 m completely unobstructed.
+    init(perimeter edge: Int, road: Int) {
+        seed = 0xafe732 &+ UInt64(edge * 1000 + road + 450)
+        side = edge
+        // These parts are local to the end of the road, 500 m from downtown.
+        for sign: Float in [-1, 1] {
+            tower(sign * Float(37 + pick(12)), Float(42 + pick(24)))
+            // At each outer corner only one street owns the shared lot.
+            let outward = edge == 1 ? -sign : sign
+            if edge % 2 == 1 && Float(road) * outward == 450 { continue }
+            let h = Float(3 + pick(6)) * 3.2
+            let style = pick(3)
+            let wall: CityPart.Surface = [.brick, .concrete, .glass][style]
+            let x = sign * 45
+            part(x, 0.1, -11, 61, 0.2, 51, 0x535967, .cementTrim)
+            part(x, h / 2, -10, 52, h, 42, Self.walls[style][pick(4)], wall, pick(997))
+            part(x, h, -10, 53, 0.6, 43, trim, .cementTrim)
+            part(x, 3.2, -10, 53, 0.35, 43, steel)
+        }
+        tower(Float(pick(15) - 7), Float(26 + pick(10)))
+        part(0, 0.46, 0.6, 27, 0.85, 0.76, 0x898d93, .cementTrim)
+        part(0, 0.94, 0.6, 27, 0.22, 0.65, steel)
+        for i in -5...5 {
+            let x = Float(i) * 2.45
+            part(x, 0.69, 0.2, 1.3, 0.25, 0.07, 0xffa72d, .enamel)
+            if i.isMultiple(of: 2) {
+                part(x, 1.13, 0.6, 0.38, 0.16, 0.3, 0xff5316, .lamp)
+            }
+        }
+    }
+
     private func pick(_ count: Int) -> Int {
         seed = 2862933555777941757 &* seed &+ 3037000493
         return Int((seed >> 33) % UInt64(count))

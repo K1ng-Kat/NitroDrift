@@ -29,6 +29,7 @@ struct NitroButton: View {
     var symbol: String? = nil
     var highlighted = false
     var disabled = false
+    var minimumHeight: CGFloat = 52
     var action: () -> Void
 
     var body: some View {
@@ -47,7 +48,7 @@ struct NitroButton: View {
             }
             .foregroundStyle(highlighted ? NitroTheme.background : .white)
             .padding(.horizontal, 17)
-            .frame(minHeight: 52)
+            .frame(minHeight: minimumHeight)
             .contentShape(Rectangle())
                         .background {
                 RoundedRectangle(cornerRadius: 13)

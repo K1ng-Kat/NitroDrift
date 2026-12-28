@@ -29,12 +29,23 @@ struct FrameBudget {
     private(set) var level = 0
     private var slowWindows = 0
     private var fastWindows = 0
+    private var slowMenuWindows = 0
     private var nextRise = 0.0
 
     var multiplier: Double { [1.0, 0.89, 0.79, 0.70][level] }
 
-    mutating func observe(fps: Double, target: Int, now: Double, minimum: Int, driving: Bool) {
-        let floor = min(3, max(0, minimum))
+    mutating func observe(fps: Double, target: Int, now: Double, minimum: Int, driving: Bool,
+                          menu: Bool = false) {
+        // A stable 30 Hz menu says nothing about available headroom. Two
+        // consecutive misses of even that lower cap do predict a slow start.
+        // Seed the first driving frame without resizing the menu itself.
+        let slowEntry = driving && target >= 60 && slowMenuWindows >= 2
+        if menu && fps > 0 && fps < Double(target) * 0.8 {
+            slowMenuWindows = min(2, slowMenuWindows + 1)
+        } else {
+            slowMenuWindows = 0
+        }
+        let floor = slowEntry ? 3 : min(3, max(0, minimum))
         if level < floor {
             level = floor
             slowWindows = 0
@@ -42,7 +53,7 @@ struct FrameBudget {
             nextRise = now + 18
             return
         }
-        // Menus, app switches and pauses aren't GPU benchmarks.
+        // Pauses and missed samples must not trigger quality changes.
         guard driving, fps > 0 else {
             slowWindows = 0
             fastWindows = 0
@@ -52,7 +63,14 @@ struct FrameBudget {
         slowWindows = ratio < 0.88 ? slowWindows + 1 : 0
         fastWindows = ratio > 0.97 ? fastWindows + 1 : 0
         if level < 3 && (slowWindows >= 2 || ratio < 0.63) {
-            level += 1
+            // At 20 FPS on a 60 Hz display even half the current pixel
+            // count cannot reach the target. Avoid allocating three sets
+            // of film and mirror textures in rapid succession.
+            if fps < 30 && ratio < 0.40 {
+                level = 3
+            } else {
+                level += 1
+            }
             slowWindows = 0
             nextRise = now + 24
         } else if level > floor && fastWindows >= 8 && now >= nextRise {

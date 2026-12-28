@@ -31,7 +31,7 @@ struct DriverProgress: View {
                 HStack {
                     Text("LVL \(session.level)").foregroundStyle(NitroTheme.cyan)
                     Spacer()
-                    Text("\(session.wins) WINS")
+                    Text(session.wins == 1 ? "1 WIN" : "\(session.wins) WINS")
                 }
                 .font(.system(size: 13, weight: .black, design: .rounded))
                 let progress = session.reputation % GameSession.repPerRank
