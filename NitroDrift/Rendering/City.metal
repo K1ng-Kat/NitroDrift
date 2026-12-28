@@ -92,12 +92,57 @@ float3 roomRadiance(float2 window, float2 aperture, float3 ray, float seed, floa
     if (shop) power = 0.23 + 0.52 * lights;
     if (lights > 0.99) {
         if (shop) {
-            power = 2.15;
+            power = 1.48;
         } else {
             // Stable per apartment. Leave the unoccupied rooms dark.
             power = seed >= 2.0 / 3.0 ? 1.25 + 1.15 * fract(39.7 * seed) : 0.009;
             tint = mix(float3(0.42, 0.69, 1.0), float3(1.0, 0.60, 0.265), step(0.26, fract(seed * 19.0)));
         }
+    }
+    if (shop) {
+        // Far wall and side shelves use the actual first plane hit. A
+        // second intersection closer to the glass gives the counter and
+        // hanging lights their own parallax.
+        float u = t == travel.x ? hit.z : hit.x;
+        float bay = fract(seed * 5.71);
+        float2 tiles = float2(u * (bay < 0.5 ? 13.0 : 20.0), hit.y * (bay < 0.5 ? 5.0 : 7.0));
+        float2 local = fract(tiles);
+        float stock = cityHash(floor(tiles) + seed);
+        float3 roomColor = tint * (0.085 + 0.36 * smoothstep(0.18, 0.95, hit.y));
+        if (t == travel.y) {
+            float2 lamps = abs(fract(hit.xz * float2(2.0, 4.0)) - 0.5);
+            float down = 1.0 - smoothstep(0.036, 0.133, length(lamps));
+            roomColor = tint * (ray.y > 0.0 ? 0.085 + 3.0 * down : 0.05);
+        } else if (hit.y < 0.71 && (bay < 0.7 || t == travel.x)) {
+            float item = step(0.18, stock) * step(local.y, 0.3 + stock * 0.55)
+                       * step(abs(local.x - 0.5), 0.24 + 0.16 * stock);
+            float3 label = mix(float3(0.11, 0.32, 0.38), float3(0.96, 0.32, 0.095), fract(stock * 16.0));
+            label *= 0.6 + 0.64 * step(0.55, fract(local.y * 2.4));
+            roomColor = tint * mix(float3(0.32 + 0.15 * local.y), label, item);
+            if (local.y < 0.18) roomColor = tint * (local.y < 0.061 ? 0.85 : 0.028);
+            if (hit.y < 0.18) roomColor *= 0.15;
+        } else {
+            float2 menu = abs(float2(fract(u * 3.0), hit.y) - float2(0.5, 0.62));
+            if (menu.x < 0.43 && menu.y < 0.18) {
+                float type = step(0.74, fract(hit.y * 27.0)) * step(menu.x, 0.33);
+                roomColor = tint * (0.036 + type * 0.65);
+            }
+        }
+        roomColor *= 0.7 + 0.3 * sin(3.14159 * u);
+        float display = (0.58 + 0.58 * bay) / max(ray.z, 0.001);
+        if (display < t) {
+            float2 front = (start.xy + ray.xy * display) / room.xy;
+            float cord = abs(fract(front.x * 2.0) - 0.5);
+            float h = 0.74 + 0.06 * bay;
+            if (cord < 0.007 && front.y > h) roomColor *= 0.07;
+            if (cord < 0.105 && abs(front.y - h) < 0.055 - cord * 0.29)
+                roomColor = tint * (front.y < h - 0.017 ? 3.4 : 0.065);
+            if (front.y < 0.353) {
+                float slat = step(0.14, fract(front.x * 33.0));
+                roomColor = tint * (front.y > 0.333 ? 0.9 : 0.036 + slat * 0.055);
+            }
+        }
+        return roomColor * power;
     }
     float value = 0.68;
     if (t == travel.y) {
@@ -107,7 +152,7 @@ float3 roomRadiance(float2 window, float2 aperture, float3 ray, float seed, floa
     } else {
         float u = t == travel.x ? hit.z : hit.x;
         if (t == travel.x) value *= 0.74;
-        if (shop || fract(seed * 7.0) < 0.3) {
+        if (fract(seed * 7.0) < 0.3) {
             // Shelves with merchandise and a recessed toe kick.
             float2 shelf = float2(u * 11.0, hit.y * 5.0);
             float stock = cityHash(floor(shelf) + seed);
@@ -273,19 +318,23 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
         mat.rough = 0.14 + seed * 0.06;
         mat.slope = 0.012 * sin(st * 1.73) + grit * 0.01;
         mat.base *= 0.44;
-        if (y > 0.27 && y < 2.83 && abs(pane.x) > 0.028) {
+        float frame = min(abs(pane.x), width * 0.1 - abs(pane.x));
+        bool pull = abs(abs(x) - 0.19) < 0.033 && abs(y - 1.22) < 0.44;
+        if (y > 0.27 && y < 2.83 && frame > 0.039 && abs(y - 2.33) > 0.033 && !pull) {
             mat.emission = roomRadiance(pane, float2(width / 5.0, 2.56), ray, seed, glow, true)
                          * (1.0 - pow(1.0 - saturate(ray.z), 5.0));
             if (night) {
                 float3 light = fmod(param, 3.0) == 0.0 ? float3(0.48, 0.78, 1.0) : float3(1.0, 0.64, 0.33);
-                mat.emission += light * (0.12 + 0.16 * seed);
+                mat.emission *= 0.55 + 0.45 * smoothstep(0.04, 0.21, frame);
+                mat.emission += light * (0.018 + 0.034 * seed);
+                mat.emission += float3(0.08, 0.14, 0.19) * pow(1.0 - saturate(ray.z), 3.0);
             }
         } else {
             mat.metal = 0.65;
             mat.rough = 0.4;
             mat.slope = grit * 0.04;
         }
-        if (abs(abs(x) - 0.19) < 0.04 && abs(y - 1.22) < 0.44) mat.base = float3(0.63);
+        if (pull) mat.base = float3(0.63);
     } else if (kind == Canvas) {
         if (fmod(param, 2.0) < 0.5 && fract(p.x * 1.18) > 0.5) mat.base = float3(0.86, 0.77, 0.58);
         mat.rough = 0.88;
@@ -298,7 +347,10 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
         mat.emission = mix(pigment * glow * 0.65, float3(1, 0.94, 0.81) * (1.0 + glow), ink);
         if (night) {
             float3 tint = ndSignColor(pigment);
-            mat.emission = mix(tint * 0.32, 5.8 * tint + 0.92, ink);
+            float2 edge = (0.5 - abs(uv.xy)) * size.xy;
+            float trim = 1.0 - smoothstep(0.012, 0.028 + pixel * 0.42, abs(min(edge.x, edge.y) - 0.055));
+            float border = fmod(param, 3.0) == 0.0 ? 1.5 * trim : 0.0;
+            mat.emission = mix(tint * (0.13 + border), 5.4 * tint + 0.78, ink);
         }
     } else if (kind == Lamp || kind == Signal) {
         float strength = night ? 11.0 : 0.88 + glow;

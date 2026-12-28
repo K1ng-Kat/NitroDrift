@@ -24,6 +24,9 @@ struct CarDynamics {
     private let wheelRadius = 0.335
     private let gravity = 9.81
 
+    private var wallHeading: Double?
+    private var contactTime = 0.0
+
     struct Frame {
         let x: Double
         let z: Double
@@ -37,6 +40,7 @@ struct CarDynamics {
         let gear: Int
         let lateralG: Double
         let gripUsage: Double
+        let hitWall: Bool
     }
 
     mutating func reset() { self = CarDynamics() }
@@ -55,7 +59,7 @@ struct CarDynamics {
     mutating func step(dt: Double, input: DriverInput,
                        engine: Int, handling: Int, brakes: Int,
                        carTier: Int, assist: Bool, boosting: Bool,
-                       surfaceGrip: Double = 1.0) -> Frame {
+                       surfaceGrip: Double = 1.0, streetBounds: Bool = false) -> Frame {
         let dt = clamp(dt, 0, 1.0 / 45.0)
         let mass = 1390.0 + Double(carTier) * 95
         let inertia = mass * 1.85
@@ -177,6 +181,7 @@ struct CarDynamics {
         x += (fx * speed + cos(heading) * lateralSpeed) * dt
         z += (fz * speed + sin(heading) * lateralSpeed) * dt
 
+        let hitWall = streetBounds && resolveWall(dt: dt, steer: steeringInput, throttle: throttle)
         let slipAngle = atan2(lateralSpeed, max(1, speed))
         let lateralG = clamp((frontLateral + rearLateral) / (mass * gravity), -1.7, 1.7)
         let targetRoll = clamp(-lateralG * 0.055, -0.066, 0.066)
@@ -188,6 +193,63 @@ struct CarDynamics {
         return Frame(x: x, z: z, heading: heading, speed: speed,
                      steering: steerAngle, slipAngle: slipAngle,
                      roll: bodyRoll, pitch: bodyPitch, rpm: rpm,
-                     gear: gear, lateralG: lateralG, gripUsage: clamp(grip, 0, 1))
+                     gear: gear, lateralG: lateralG, gripUsage: clamp(grip, 0, 1), hitWall: hitWall)
+    }
+    // Project onto the nearer of the two road strips. A sideswipe still
+    // travels along the wall instead of losing both axes of movement.
+    private mutating func resolveWall(dt: Double, steer: Double, throttle: Double) -> Bool {
+        guard dt > 0 else { return false }
+        let edge = 496.9999, halfWidth = 10.9
+        let blockX = (x / 150).rounded() * 150, blockZ = (z / 150).rounded() * 150
+        let dx = x - blockX, dz = z - blockZ
+        let endDistance = edge - max(abs(x), abs(z))
+        let sideDistance = halfWidth - min(abs(dx), abs(dz))
+        let hit = endDistance < 0 || sideDistance < -1e-8
+        let steering = abs(steer) > 0.08
+        let stoppedTurn = speed < 0.3 && steering && min(endDistance, sideDistance) < 0.001
+        let firstContact = hit && contactTime <= 0
+        if hit || wallHeading != nil { contactTime = 0.25 }
+        else { contactTime = max(0, contactTime - dt) }
+
+        if hit || stoppedTurn {
+            let atEnd = endDistance < 0.001
+            let onX = atEnd ? abs(x) > abs(z) : abs(dx) < abs(dz)
+            let side = onX ? (atEnd ? x : dx) : (atEnd ? z : dz)
+            let normal = onX ? (side > 0 ? Double.pi / 2 : -.pi / 2) : (side > 0 ? .pi : 0)
+            if sideDistance < 0 {
+                if abs(dx) < abs(dz) { x = blockX + (dx > 0 ? halfWidth : -halfWidth) }
+                else { z = blockZ + (dz > 0 ? halfWidth : -halfWidth) }
+            }
+            x = clamp(x, -edge, edge)
+            z = clamp(z, -edge, edge)
+
+            let angle = atan2(sin(heading - normal), cos(heading - normal))
+            if firstContact {
+                // Shed normal speed once, without repeated damage while
+                // waiting for the automatic gearbox to shift down.
+                let into = max(0, cos(angle))
+                speed *= 0.96 * (1 - into * into)
+            }
+            lateralSpeed = 0
+            if wallHeading == nil && abs(angle) < .pi / 2 && (speed > 0.1 || throttle > 0 || steering) {
+                // The driver picks a side on a nose-first impact. Otherwise
+                // follow the existing tangent, or U-turn at a dead end.
+                var turn = angle < -0.001 ? -1.0 : 1.0
+                if abs(angle) < 0.46 && steering { turn = steer < 0 ? -1 : 1 }
+                let exitAngle = atEnd ? Double.pi : .pi / 2 + 0.12
+                wallHeading = heading - angle + turn * exitAngle
+            }
+        }
+
+        // The normal tire model cannot steer from rest. Allow a bounded
+        // turn out of contact, then let the tires take over immediately.
+        if let goal = wallHeading, speed > 0.1 || throttle > 0 || steering {
+            let delta = goal - heading
+            heading += clamp(delta, -2.8 * dt, 2.8 * dt)
+            yawRate = 0
+            lateralSpeed = 0
+            if abs(delta) <= 2.8 * dt { wallHeading = nil }
+        }
+        return firstContact
     }
 }

@@ -30,6 +30,27 @@ final class StreetSystems {
     private var rival: MovingCar?
     private var police: [MovingCar] = []
     private var gates: [SCNNode] = []
+    // One load of the lightest bundled car. Clones share the windows,
+    // wheels, vertex buffers and atlas. Only body paint varies per car.
+    private lazy var trafficPrototype: (node: SCNNode, paint: SCNMaterial)? = {
+        let node = SCNNode()
+        let paint = VehicleFinish.paint(.white)
+        guard VehicleAssetLoader.installIfAvailable(style: .sport, into: node, paint: paint) != nil
+            else { return nil }
+        return (node, paint)
+    }()
+    private let farCutoff = SCNLevelOfDetail(geometry: nil, worldSpaceDistance: 165)
+    private lazy var shadowGeometry: SCNPlane = {
+        let plane = SCNPlane(width: 3.0, height: 5.45)
+        let shade = SCNMaterial()
+        shade.lightingModel = .constant
+        shade.diffuse.contents = CityVisuals.contactShadow()
+        shade.writesToDepthBuffer = false
+        shade.isDoubleSided = true
+        plane.firstMaterial = shade
+        plane.levelsOfDetail = [farCutoff]
+        return plane
+    }()
     private var nightLights: NightLighting?
     private let headlights = NSHashTable<SCNMaterial>.weakObjects()
     private let taillights = NSHashTable<SCNMaterial>.weakObjects()
@@ -225,14 +246,19 @@ final class StreetSystems {
     }
 
     private func generateTraffic() {
+        let finishes = [
+            UIColor(red: 0.28, green: 0.39, blue: 0.49, alpha: 1),
+            UIColor(red: 0.89, green: 0.86, blue: 0.79, alpha: 1),
+            UIColor(red: 0.50, green: 0.07, blue: 0.09, alpha: 1),
+            UIColor(red: 0.17, green: 0.32, blue: 0.30, alpha: 1),
+            UIColor(red: 0.47, green: 0.50, blue: 0.54, alpha: 1),
+            UIColor(red: 0.73, green: 0.34, blue: 0.10, alpha: 1)
+        ]
         for index in 0..<14 {
             let horizontal = index.isMultiple(of: 2)
             let coordinate = Double((index % 5 - 2) * 150) + (index.isMultiple(of: 3) ? 4.5 : -4.5)
             let crossing = Double((index * 53 % 620) - 310)
-            let shade = CGFloat(index % 6) * 0.11
-            let node = makeVehicle(color: UIColor(red: 0.18 + shade,
-                                                  green: 0.16 + CGFloat(index % 3) * 0.12,
-                                                  blue: 0.22 + CGFloat(index % 4) * 0.13, alpha: 1))
+            let node = makeVehicle(color: finishes[index % finishes.count])
             let bot = MovingCar(node: node,
                                 x: horizontal ? crossing : coordinate,
                                 z: horizontal ? coordinate : crossing,
@@ -292,8 +318,14 @@ final class StreetSystems {
             let position = SIMD2(node.position.x, node.position.z)
             guard simd_distance_squared(position, eye) < 150 * 150 else { return }
             let direction = node.simdWorldFront
-            grid.add(position: position, forward: [direction.x, direction.z],
-                     head: [0.70, 0.86, 2.17, 23], tail: [0.70, 0.86, 2.17, 3.6])
+            // Lens centres measured in the normalized model's local coordinates.
+            if trafficPrototype != nil {
+                grid.add(position: position, forward: [direction.x, direction.z],
+                         head: [0.49, 0.54, 2.17, 23], tail: [0.47, 0.68, 2.11, 3.6])
+            } else {
+                grid.add(position: position, forward: [direction.x, direction.z],
+                         head: [0.76, 1.06, 2.30, 23], tail: [0.80, 0.97, 2.25, 3.6])
+            }
         }
         for car in traffic { add(car) }
         if let rival { add(rival) }
@@ -304,66 +336,61 @@ final class StreetSystems {
         nightLights = night ? lights : nil
         for lamp in headlights.allObjects { lamp.emission.intensity = night ? 9 : 1.75 }
         for lamp in taillights.allObjects { lamp.emission.intensity = night ? 6 : 1.75 }
-        for paint in paintwork.allObjects { lights?.setNight(night, on: paint) }
+        for paint in paintwork.allObjects {
+            paint.setValue(Float(night ? 1 : 0), forKey: "ndNightBrake")
+            lights?.setNight(night, on: paint)
+        }
     }
 
     private func makeVehicle(color: UIColor, police: Bool = false) -> SCNNode {
         let root = SCNNode()
         let paint = VehicleFinish.paint(color)
         paintwork.add(paint)
+        if let model = trafficPrototype {
+            let body = model.node.clone()
+            body.enumerateChildNodes { node, _ in
+                guard let geometry = node.geometry else { return }
+                if geometry.firstMaterial === model.paint, let panels = geometry.copy() as? SCNGeometry {
+                    VehicleFinish.prepareBody(paint, original: model.paint,
+                        transform: node.convertTransform(SCNMatrix4Identity, to: body), style: .sport)
+                    panels.materials = [paint]
+                    node.geometry = panels
+                }
+                node.geometry?.levelsOfDetail = [self.farCutoff]
+            }
+            root.addChildNode(body)
+        } else {
+            // Reuse the complete procedural coupe if an asset was omitted.
+            let parts = VehicleArt.install(into: root, paint: paint)
+            for child in root.childNodes {
+                if child.light != nil { child.removeFromParentNode() }
+                if let lamp = child.geometry?.firstMaterial, lamp.name == "fallback-headlights" {
+                    headlights.add(lamp)
+                    lamp.emission.intensity = nightLights != nil ? 9 : 1.75
+                }
+            }
+            for lamp in parts.brakeLights {
+                taillights.add(lamp)
+                lamp.emission.intensity = nightLights != nil ? 6 : 1.75
+            }
+        }
+        paint.setValue(Float(nightLights != nil ? 1 : 0), forKey: "ndNightBrake")
         nightLights?.setNight(true, on: paint)
-        let lower = SculptedCarShell.make(paint: paint)
-        lower.scale = SCNVector3(0.96, 0.90, 0.96)
-        root.addChildNode(lower)
 
-        let tinted = VehicleFinish.material(.glass)
-        let cabin = SCNNode(geometry: SCNBox(width: 1.67, height: 0.43,
-                                              length: 1.79, chamferRadius: 0.19))
-        cabin.geometry?.firstMaterial = tinted
-        cabin.position.y = 1.37
-        root.addChildNode(cabin)
-
-        let rubber = VehicleFinish.material(.tire)
-        let rim = VehicleFinish.material(.steel, tint: UIColor(red: 0.31, green: 0.34, blue: 0.38, alpha: 1))
-        for x: Float in [-1.01, 1.01] {
-            for z: Float in [-1.44, 1.44] {
-                let wheel = SCNNode(geometry: SCNCylinder(radius: 0.42, height: 0.29))
-                wheel.geometry?.firstMaterial = rubber
-                wheel.eulerAngles.z = .pi / 2
-                wheel.position = SCNVector3(x, 0.42, z)
-                root.addChildNode(wheel)
-
-                let wheelCenter = SCNNode(geometry: SCNCylinder(radius: 0.21, height: 0.31))
-                wheelCenter.geometry?.firstMaterial = rim
-                wheelCenter.eulerAngles.z = .pi / 2
-                wheelCenter.position = SCNVector3(x, 0.42, z)
-                root.addChildNode(wheelCenter)
-            }
-        }
-
-        let white = glowing(UIColor(red: 0.95, green: 0.96, blue: 0.85, alpha: 1))
-        let tail = glowing(UIColor(red: 0.95, green: 0.07, blue: 0.09, alpha: 1))
-        headlights.add(white)
-        taillights.add(tail)
-        if nightLights != nil {
-            white.emission.intensity = 9
-            tail.emission.intensity = 6
-        }
-        for x: Float in [-0.70, 0.70] {
-            for z: Float in [-2.17, 2.17] {
-                let lamp = SCNNode(geometry: SCNBox(width: 0.44, height: 0.10,
-                                                      length: 0.05, chamferRadius: 0.02))
-                lamp.geometry?.firstMaterial = z < 0 ? white : tail
-                lamp.position = SCNVector3(x, 0.86, z)
-                root.addChildNode(lamp)
-            }
-        }
+        let contact = SCNNode(geometry: shadowGeometry)
+        contact.position.y = 0.079
+        contact.eulerAngles.x = -.pi / 2
+        contact.castsShadow = false
+        contact.categoryBitMask = PlanarRoadReflection.mainViewOnly
+        root.addChildNode(contact)
         if police {
+            let (_, upper) = root.boundingBox
+            let roof = upper.y
             for x: Float in [-0.29, 0.29] {
                 let beacon = SCNNode(geometry: SCNBox(width: 0.50, height: 0.18,
                                                         length: 0.35, chamferRadius: 0.06))
                 beacon.geometry?.firstMaterial = glowing(x < 0 ? .red : .blue)
-                beacon.position = SCNVector3(x, 1.72, 0)
+                beacon.position = SCNVector3(x, roof + 0.075, 0)
                 root.addChildNode(beacon)
             }
         }

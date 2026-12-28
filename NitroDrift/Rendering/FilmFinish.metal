@@ -33,7 +33,7 @@ fragment half4 ndVelocity(FilmIn in [[stage_in]],
         return half4(0, 0, 1, 0);
 
     // Reproject the scene hit through the previous view, including yaw,
-    // pitch and speed-dependent FOV. The game uses 0.08/500 m clip planes.
+    // pitch and camera transitions. The game uses 0.08/500 m clip planes.
     float z = 40.0 / (0.08 + nearZ * 499.92);
     float4 y = poseSampler.read(uint2(1,0));
     float4 r = poseSampler.read(uint2(2,0));
@@ -98,6 +98,34 @@ fragment half4 ndLightStreak(FilmIn in [[stage_in]], texture2d<float> colorSampl
     return half4(half3(sum), 0.0h);
 }
 
+// Narrow edge filter for stationary surfaces and the sharp player layer.
+// Use compressed luma so HDR sources cannot wash out adjacent dark pixels.
+static float ndEdgeLuma(float3 rgb) {
+    float y = max(0.0, dot(rgb, float3(0.21, 0.72, 0.07)));
+    return sqrt(y / (1.0 + y));
+}
+
+static float4 ndSmoothEdges(float2 uv, texture2d<float> image, float4 center) {
+    float2 px = 1.0 / float2(image.get_width(), image.get_height());
+    float nw = ndEdgeLuma(image.sample(filmPoint, uv - px, level(0.0)).rgb);
+    float ne = ndEdgeLuma(image.sample(filmPoint, uv + float2(px.x, -px.y), level(0.0)).rgb);
+    float sw = ndEdgeLuma(image.sample(filmPoint, uv + float2(-px.x, px.y), level(0.0)).rgb);
+    float se = ndEdgeLuma(image.sample(filmPoint, uv + px, level(0.0)).rgb);
+    float mid = ndEdgeLuma(center.rgb);
+    float lo = min(mid, min(min(nw, ne), min(sw, se)));
+    float hi = max(mid, max(max(nw, ne), max(sw, se)));
+    if (hi - lo < max(0.038, 0.13 * hi)) return center;
+    float2 dir = float2((sw + se) - (nw + ne), (nw + sw) - (ne + se));
+    float scale = min(abs(dir.x), abs(dir.y)) + 0.03125 * (nw + ne + sw + se) + 0.008;
+    float2 along = clamp(dir / scale, -5.0, 5.0) * px;
+    float3 a = image.sample(filmLinear, uv - along / 6.0, level(0.0)).rgb;
+    float3 b = image.sample(filmLinear, uv + along / 6.0, level(0.0)).rgb;
+    float3 filtered = 0.5 * (a + b);
+    float value = ndEdgeLuma(filtered);
+    if (value < lo || value > hi || abs(value - mid) > 0.24) return center;
+    return float4(mix(center.rgb, filtered, 0.81), center.a);
+}
+
 // Symmetric, depth-aware shutter. Block *both* directions of color spill:
 // zero movement on the car and no contribution from it to passing scenery.
 static float4 ndShutterBlur(float2 uv, texture2d<float> image, texture2d<float> velocity,
@@ -106,7 +134,7 @@ static float4 ndShutterBlur(float2 uv, texture2d<float> image, texture2d<float> 
     float4 center = image.sample(filmPoint, uv);
     float2 delta = motion.xy * interval;
     float span = length(delta);
-    if (motion.z > 0.5 || span < 0.6) return center;
+    if (motion.z > 0.5 || span < 0.6) return ndSmoothEdges(uv, image, center);
     float2 size = float2(image.get_width(), image.get_height());
     int pairs = min(7, int(ceil(span * 0.36)));
     float2 strideUV = delta / (size * (2.0 * float(pairs) + 1.0));
@@ -149,7 +177,7 @@ static half4 ndFilmGrade(FilmIn in, float4 source, float3 streak) {
     c *= 1.0 - 0.175 * smoothstep(0.32, 1.95, dot(p,p));
     float y = saturate(dot(c, weights));
     float grain = ndFilmNoise(uint2(in.position.xy), uint(floor(in.time * 24.0)));
-    c += grain * 0.024 * sqrt(y) * (1.0 - y);
+    c += grain * 0.016 * sqrt(y) * (1.0 - y);
     return half4(half3(saturate(c)), half(source.a));
 }
 

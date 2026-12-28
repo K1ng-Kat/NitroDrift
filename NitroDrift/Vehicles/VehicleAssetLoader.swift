@@ -5,6 +5,18 @@ import UIKit
 /// Optional production-quality USDZ/SCN vehicle import. If no asset exists, the
 /// built-in procedural car is retained, so the game always launches offline.
 enum VehicleAssetLoader {
+    private static func axleZ(_ suffix: String, in root: SCNNode) -> Float? {
+        var z: Float?
+        root.enumerateChildNodes { node, stop in
+            guard node.name?.lowercased().hasSuffix(suffix) == true,
+                  let shape = node.geometry else { return }
+            let center = shape.boundingSphere.center
+            z = node.convertPosition(center, to: root).z
+            stop.pointee = true
+        }
+        return z
+    }
+
     static func installIfAvailable(style: CarStyle,
                                    into parent: SCNNode,
                                    paint: SCNMaterial) -> VehicleArt.Assembly? {
@@ -55,6 +67,15 @@ enum VehicleAssetLoader {
         // Portrait-axis models should not appear sideways on the road.
         if extentX > extentZ * 1.25 {
             orientation.eulerAngles.y = .pi / 2
+        }
+        // The bundled USDZ meshes have their front axle at +Z. Flip only
+        // the imported visual so the headlights lead and the exhaust trails.
+        if extentZ >= extentX,
+           let front = axleZ("wheel_fl", in: modelRoot),
+           let rear = axleZ("wheel_rl", in: modelRoot), front > rear {
+            offset.eulerAngles.y = .pi
+            offset.position.x *= -1
+            offset.position.z *= -1
         }
         orientation.addChildNode(offset)
         modelRoot.enumerateChildNodes { node, _ in

@@ -365,8 +365,15 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             UIColor.black.setFill()
             context.fill(CGRect(origin: .zero, size: size))
             for (i, name) in CityArchitecture.signs.enumerated() {
+                let font: UIFont
+                switch i % 4 {
+                case 0: font = .systemFont(ofSize: 55, weight: .heavy)
+                case 1: font = .monospacedSystemFont(ofSize: 60, weight: .bold)
+                case 2: font = .italicSystemFont(ofSize: 62)
+                default: font = .systemFont(ofSize: 57, weight: .semibold)
+                }
                 let label = NSAttributedString(string: name, attributes: [
-                    .font: UIFont.systemFont(ofSize: 65, weight: .black), .foregroundColor: UIColor.white
+                    .font: font, .kern: i.isMultiple(of: 2) ? 1.0 : 5.0, .foregroundColor: UIColor.white
                 ])
                 let bounds = label.size()
                 let cg = context.cgContext

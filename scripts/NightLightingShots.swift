@@ -6,10 +6,19 @@ import SceneKit
 enum NightLightingShots {
     static func run(_ world: DrivingWorld, view: SCNView) {
         let test = GameSession()
+        test.easyDrive = false
         test.weather = .dry
         test.graphicsQuality = .balanced
         test.start(.freeRide)
         for _ in 0..<36 { world.advance(0.05, session: test) }
+        let car = world.scene.rootNode.childNode(withName: "player-car", recursively: false)!
+        func verifyChase() {
+            let eye = world.pointOfView
+            precondition(abs((eye.camera?.fieldOfView ?? 0) - 61) < 0.05)
+            precondition(abs(eye.position.y - 2.45) < 0.01)
+            precondition(abs(eye.position.x - car.position.x) < 0.01)
+            precondition(abs(eye.position.z - car.position.z - 6.5) < 0.01)
+        }
         let main = SCNRenderer(device: view.device, options: nil)
         main.scene = world.scene
         main.autoenablesDefaultLighting = false
@@ -68,6 +77,7 @@ enum NightLightingShots {
         test.graphicsQuality = .ultra
         test.weather = .rain
         take("chase")
+        verifyChase()
         take("wetLamps", SCNVector3(-3, 9, 53), SCNVector3(8, 0.2, 34))
         take("beams", SCNVector3(7, 1.4, 23), SCNVector3(0, 1.35, 33))
         take("cones", SCNVector3(3, 2.1, 51), SCNVector3(10, 3.9, 37))
@@ -98,6 +108,8 @@ enum NightLightingShots {
         // The exact same pose, mask, rain and grain for all three exposures.
         world.film.recording = true
         take("motion", dt: 1.0 / 60.0)
+        precondition(test.speedKPH > 20)
+        verifyChase()
         take("capture", dt: nil, capture: true)
         world.film.recording = false
         take("frozen", dt: 0)
@@ -115,6 +127,25 @@ enum NightLightingShots {
         take("aerial")
         test.input.clear()
         test.cameraMode = 0
+        // Drive nose-first into the first curb, then release steering and
+        // accelerate away. Use the regular input path for both captures.
+        test.start(.freeRide)
+        world.advance(0.05, session: test)
+        test.input.gas = true
+        for _ in 0..<10 { world.advance(0.05, session: test) }
+        test.input.analogSteering = 1
+        for _ in 0..<75 {
+            world.advance(0.05, session: test)
+            if car.position.x >= 10.899 { break }
+        }
+        precondition(abs(car.position.x - 10.9) < 0.002)
+        let contactZ = car.position.z
+        take("contact", dt: nil)
+        test.input.analogSteering = 0
+        for _ in 0..<44 { world.advance(0.05, session: test) }
+        precondition(car.position.x < 10.5 && abs(car.position.z - contactZ) > 4)
+        take("escape", dt: nil)
+        test.input.clear()
         test.weather = .dry
         test.start(.freeRide)
         for _ in 0..<36 { world.advance(0.05, session: test) }

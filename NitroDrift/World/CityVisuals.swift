@@ -153,6 +153,23 @@ enum CityVisuals {
                              - 0.14 * ndRepair - 0.29 * ndTar + 0.09 * ndCrack, 0.34, 0.96);
     ndRelief = ndFleck * 0.003 + ndRepair * 0.007 - ndTar * 0.009 - ndCrack * 0.016;
 
+    // Worn lane dividers and edge paint on both axes of the street grid.
+    // Filter the edges using the footprint to avoid distant dashed-line crawl.
+    float2 ndAxis = abs(ndRoad - round(ndRoad / 150.0) * 150.0);
+    float ndAlong = abs(fract((ndRoad.y - 1.0) / 12.5) - 0.5) * 12.5;
+    float2 ndAA = clamp(fwidth(ndRoad) * 0.66, float2(0.006), float2(0.35, 1.0));
+    float ndDash = 1.0 - smoothstep(2.25 - ndAA.y, 2.25 + ndAA.y, ndAlong);
+    float ndOutside = abs(ndAxis.x - 10.93);
+    float ndDist = min(abs(ndAxis.x - 5.65), ndOutside);
+    float ndBreakup = ndRoadNoise(ndRoad * 8.3) * 0.06 + 0.044 * ndFleck;
+    float ndMark = 1.0 - smoothstep(0.115 - ndAA.x, 0.115 + ndAA.x, ndDist + ndBreakup);
+    ndMark *= (ndOutside < 0.7 ? 0.65 : ndDash) * smoothstep(19.0, 19.3, ndAxis.y);
+    ndMark *= (1.0 - smoothstep(42.0, 96.0, length(_surface.position.xyz)))
+            * (1.0 - smoothstep(0.038, 0.07, ndBreakup) * ndNear);
+    _surface.diffuse.rgb = mix(_surface.diffuse.rgb, float3(0.44, 0.455, 0.45) * (1.0 + ndFleck * 0.43), ndMark);
+    _surface.roughness = mix(_surface.roughness, 0.56 + ndFleck * 0.16, ndMark);
+    ndRelief += 0.0017 * ndMark;
+
     // Recessed cast-iron frame, two lift holes and a raised diamond tread.
     float2 ndLid = ndP - float2(3.35 + 3.5 * ndSeed, 0);
     float ndRadius = length(ndLid);
@@ -214,10 +231,10 @@ enum CityVisuals {
     float ndBasin = 0.68 * ndRoadNoise(ndWorld * float2(0.54, 0.35) + 2.76)
                   + 0.24 * ndRoadNoise(ndWorld * float2(1.2, 1.7))
                   + 0.08 * ndRoadNoise(ndWorld * 6.2);
-    float ndPool = smoothstep(0.555, 0.65, ndBasin + ndFleck * 0.019);
+    float ndPool = smoothstep(0.565, 0.705, ndBasin + ndFleck * 0.05);
     float ndStone = 1.0 - ndPool;
     float ndRough = clamp(_surface.roughness, 0.3, 1.0);
-    float3 ndBaseNormal = normalize(ndPavementNormal - ndSlope * 0.48);
+    float3 ndBaseNormal = normalize(ndPavementNormal - ndSlope * 0.65);
 
     // One short-lived impact per active cell. Each new drop has its own
     // location and delay. Fade the rings out before they become subpixel.
@@ -256,7 +273,7 @@ enum CityVisuals {
     ndToward /= max(length(ndToward), 0.001);
     float3 ndSlopeView = ndBaseNormal - ndUp;
     float2 ndWarp = ndSlopeView.xy + ndToward * ndSlopeView.z;
-    ndUV += (ndWarp * (0.024 * ndStone + 0.0005) + ndRainView.xy * 0.013
+    ndUV += (ndWarp * (0.037 * ndStone + 0.0014) + ndRainView.xy * 0.013
              + ndToward * ndRainView.z * 0.019) * (0.35 + 0.65 * ndNear);
 
     // The mip chain handles the short blur axis. A tapered kernel along
@@ -264,7 +281,7 @@ enum CityVisuals {
     constexpr sampler ndFilmSampler(coord::normalized, address::clamp_to_edge,
                                      filter::linear, mip_filter::linear);
     float ndBlur = ndStone * (0.48 + 0.65 * ndRough);
-    float ndLod = ndBlur * clamp(log2(float(ndRoadMirror.get_height()) * 0.011), 1.0, 3.6);
+    float ndLod = 0.44 * ndPool + ndBlur * clamp(log2(float(ndRoadMirror.get_height()) * 0.011), 1.0, 3.6);
     float3 ndImage = ndRoadMirror.sample(ndFilmSampler, ndUV, level(ndLod)).rgb;
     if (ndBlur > 0.05) {
         float2 ndStep = ndToward * ndBlur * (0.009 + 0.006 * (1.0 - ndFacing));
@@ -277,9 +294,9 @@ enum CityVisuals {
         ndImage += 0.05 * ndRoadMirror.sample(ndFilmSampler, ndUV - 5.2 * ndStep, level(ndLod + 1.1)).rgb;
     }
 
-    float ndWeight = mix(0.10 + 0.54 * ndFresnel, 0.23 + 0.70 * ndFresnel, ndPool);
+    float ndWeight = mix(0.074 + 0.42 * ndFresnel, 0.215 + 0.71 * ndFresnel, ndPool);
     ndWeight *= 1.0 - smoothstep(65.0, 195.0, ndRange);
-    ndWeight *= 1.0 + ndFleck * ndStone * 0.25;
+    ndWeight *= 1.0 + ndStone * (0.72 * ndFleck + 0.39 * (ndBasin - 0.5));
     _surface.diffuse.rgb *= mix(0.52, 0.31, ndPool) * (1.0 - ndWeight);
     _surface.emission.rgb += min(ndImage, float3(4.0)) * ndWeight + ndRim * 0.08;
     """
@@ -291,12 +308,12 @@ enum CityVisuals {
             let cg = render.cgContext
             cg.clear(CGRect(origin: .zero, size: size))
             let colors = [
-                UIColor.black.withAlphaComponent(0.54).cgColor,
-                UIColor.black.withAlphaComponent(0.21).cgColor,
+                UIColor.black.withAlphaComponent(0.83).cgColor,
+                UIColor.black.withAlphaComponent(0.52).cgColor,
                 UIColor.black.withAlphaComponent(0).cgColor
             ] as CFArray
             if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
-                                         colors: colors, locations: [0, 0.53, 1]) {
+                                         colors: colors, locations: [0, 0.61, 1]) {
                 cg.saveGState()
                 cg.translateBy(x: size.width * 0.5, y: size.height * 0.5)
                 cg.scaleBy(x: size.width * 0.44, y: size.height * 0.46)

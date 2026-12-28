@@ -44,20 +44,45 @@ enum VehicleFinish {
         return result
     }
 
-    // Add a soft horizon and skyline to the black glazing. The existing sky
-    // probe has no nearby buildings. Use the reflected world direction and
-    // Schlick's glass Fresnel term so the highlights track the viewing angle.
+    // Analytic reflection of the street canyon. Trace the smooth coat ray
+    // to a facade in world space so the bands sweep over curved panels
+    // as the car turns. No extra scene render or per-vehicle cubemap.
+    private static let reflectedStreet = """
+    float3 ndCoatView = normalize(-_surface.position.xyz);
+    float3 ndCoatN = normalize(_surface.normal);
+    float3 ndR = (scn_frame.inverseViewTransform * float4(reflect(-ndCoatView, ndCoatN), 0.0)).xyz;
+    float3 ndPos = (scn_frame.inverseViewTransform * float4(_surface.position.xyz, 1.0)).xyz;
+    float ndEdge = 1.0 - saturate(abs(dot(ndCoatView, ndCoatN)));
+    float2 ndLane = ndPos.xz - round(ndPos.xz / 150.0) * 150.0;
+    bool ndEW = abs(ndLane.y) < abs(ndLane.x);
+    float ndAcross = ndEW ? ndR.z : ndR.x;
+    float ndSide = ndEW ? ndLane.y : ndLane.x;
+    float ndDistance = min(58.0, (17.5 - clamp(ndSide, -14.0, 14.0) * sign(ndAcross)) / max(0.1, abs(ndAcross)));
+    float3 ndHit = ndPos + ndDistance * ndR;
+    float2 ndFacade = float2(ndEW ? ndHit.x : ndHit.z, ndHit.y);
+    float2 ndCell = ndFacade / float2(3.8, 3.35);
+    float2 ndWindow = abs(fract(ndCell) - 0.5);
+    float ndLit = ndParticle(float3(floor(ndCell), sign(ndAcross))).x;
+    float ndSkyline = smoothstep(20.0, 32.0, ndHit.y);
+    float ndGlow = exp(-abs(ndHit.y - 4.1) * 0.69);
+    float ndStrip = exp(-abs(ndHit.y - 5.0) * 3.6);
+    float ndPane = (1.0 - smoothstep(0.15, 0.42, ndWindow.x))
+                 * (1.0 - smoothstep(0.11, 0.34, ndWindow.y)) * smoothstep(0.5, 0.82, ndLit);
+    float3 ndNeon = mix(float3(0.24, 0.66, 1.0), float3(1.0, 0.48, 0.19),
+                        smoothstep(-0.24, 0.26, sin(ndFacade.x * 0.22 + sign(ndAcross))));
+    float3 ndWindows = mix(float3(1.0, 0.67, 0.38), float3(0.44, 0.7, 1.0), step(0.83, ndLit));
+    float3 ndProbe = float3(0.012, 0.025, 0.056) + ndNeon * (ndGlow * 0.8 + ndStrip * 2.3)
+                   + ndWindows * ndPane * 0.9 * smoothstep(4.0, 8.0, ndHit.y);
+    ndProbe = mix(ndProbe, float3(0.12, 0.24, 0.44) * (1.18 - ndR.y), ndSkyline);
+    ndProbe *= smoothstep(-0.04, 0.09, ndR.y) * (1.0 - smoothstep(32.0, 58.0, ndDistance) * 0.67);
+    ndProbe += float3(0.32, 0.50, 0.85) * exp(-abs(ndR.y - 0.48) * 15.0);
+    """
+
     private static let glazing = """
-    float3 ndV = normalize(_surface.view);
-    float3 ndR = (scn_frame.inverseViewTransform * float4(reflect(-ndV, _surface.normal), 0.0)).xyz;
-    float ndEdge = 1.0 - saturate(abs(dot(ndV, _surface.normal)));
-    float ndF = 0.04 + 0.96 * pow(ndEdge, 5.0);
-    float ndSpan = ndR.x * 5.0 + ndR.z * 4.0;
-    float ndRoof = 0.32 + 0.11 * sin(floor(ndSpan) * 8.3);
-    float ndSky = smoothstep(ndRoof - 0.09, ndRoof + 0.09, ndR.y);
-    float ndBand = 1.0 - smoothstep(0.0, 0.072, abs(ndR.y - 0.1));
-    float3 ndProbe = mix(float3(0.046, 0.072, 0.115), float3(0.36, 0.52, 0.73), ndSky);
-    _surface.emission.rgb += (ndProbe + ndBand * 0.09) * ndF;
+    \(reflectedStreet)
+    float ndF = 0.12 + 0.78 * pow(ndEdge, 4.0);
+    _surface.emission.rgb += ndProbe * ndF;
+    _surface.metalness = 0.24;
     """
 
     static func paint(_ color: UIColor) -> SCNMaterial {
@@ -121,12 +146,12 @@ enum VehicleFinish {
     // Red lenses on these two atlases share the exact pigment of the body.
     // Bound their housings in the normalized chassis frame (metres).
     float2 ndLens = float2(abs(ndBody.x), ndBody.y);
-    if (ndAtlas == 1.0 && ndBody.z < -2.13) {
+    if (ndAtlas == 1.0 && ndBody.z > 2.13) {
         float ndRing = min(distance(ndLens, float2(0.464, 0.685)),
                            distance(ndLens, float2(0.685, 0.685)));
         ndPanel *= smoothstep(0.078, 0.091, ndRing);
     }
-    if (ndAtlas == 3.0 && ndBody.z < -2.16 && ndLens.x < 0.64 &&
+    if (ndAtlas == 3.0 && ndBody.z > 2.16 && ndLens.x < 0.64 &&
         ndLens.y > 0.64 && ndLens.y < 0.78) ndPanel = 0.0;
     float3 ndSpeck = ndParticle(floor(ndBody * 240.0));
     float ndClose = 1.0 - smoothstep(0.003, 0.019, ndFootprint);
@@ -136,10 +161,10 @@ enum VehicleFinish {
     float ndSpray = ndParticle(floor(ndBody * float3(39.0, 138.0, 109.0))).y;
     float ndDust = ndSides * (1.0 - smoothstep(0.26, 0.66, ndBody.y - ndSpray * 0.088));
     ndDust *= 0.26 + ndSpray * 0.22 + ndSpeck.z * 0.18 * ndClose;
-    float3 ndBase = ndPigment * (0.47 + 0.18 * max(ndSource.r, ndSource.g)) + ndFlake * 0.045;
+    float3 ndBase = ndPigment * (0.29 + 0.16 * max(ndSource.r, ndSource.g)) + ndFlake * 0.045;
     float3 ndDirt = float3(0.105, 0.073, 0.044) * (0.70 + ndSpray * 0.60);
     _surface.diffuse.rgb = mix(ndSource, mix(ndBase, ndDirt, ndDust), ndPanel);
-    _surface.roughness = mix(_surface.roughness, mix(0.27 - 0.14 * ndFlake, 0.86, ndDust), ndPanel);
+    _surface.roughness = mix(_surface.roughness, mix(0.235 - 0.10 * ndFlake, 0.86, ndDust), ndPanel);
     _surface.metalness = mix(_surface.metalness, (0.69 + ndFlake * 0.30) * (1.0 - ndDust), ndPanel);
     float3 ndRelief = (scn_node.modelViewTransform * float4(ndSpeck * 2.0 - 1.0, 0.0)).xyz;
     // The flakes perturb the metallic substrate, not the smooth varnish above it.
@@ -147,6 +172,27 @@ enum VehicleFinish {
     _surface.clearCoat = ndPanel * 0.88 * (1.0 - ndDust);
     _surface.clearCoatRoughness = 0.12 + 0.58 * ndDust;
     _surface.normal = normalize(_surface.normal + ndRelief * ndPanel * (0.15 * ndFlake + 0.08 * ndDust * ndClose));
+
+    \(reflectedStreet)
+    float ndVarnish = (0.078 + 0.64 * pow(ndEdge, 3.5)) * (1.0 - ndDust);
+    float ndHeight = smoothstep(0.16, 0.82, ndBody.y);
+    _surface.diffuse.rgb *= 1.0 - ndPanel * (1.0 - ndHeight) * 0.52;
+    _surface.emission.rgb += ndProbe * ndVarnish * ndPanel * (0.25 + 0.75 * ndHeight)
+                           * (ndNightBrake > 0.5 ? 1.0 : 0.26);
+    // Brushed graphite chin trim and a recessed rear lamp surround.
+    if (ndAtlas == 1.0 && ndBody.z < -2.13 && ndBody.y < 0.335) {
+        _surface.diffuse.rgb = float3(0.024, 0.030, 0.040);
+        _surface.metalness = 0.68;
+        _surface.roughness = 0.32;
+    }
+    if (ndAtlas == 1.0 && ndBody.z > 2.12) {
+        float2 ndTrim = abs(ndLens - float2(0.575, 0.685)) - float2(0.11, 0.0);
+        float ndSurround = 1.0 - smoothstep(0.098, 0.114, length(max(ndTrim, 0.0)));
+        _surface.diffuse.rgb = mix(_surface.diffuse.rgb, float3(0.026,0.008,0.012), ndSurround);
+        _surface.metalness = mix(_surface.metalness, 0.35, ndSurround);
+        _surface.roughness = mix(_surface.roughness, 0.23, ndSurround);
+        _surface.emission.rgb *= 1.0 - ndSurround * 0.93;
+    }
 
     // The imported bodies share a single atlas with their lenses. Illuminate
     // the existing housings in driving coordinates: -Z leads and +Z trails.
@@ -156,26 +202,26 @@ enum VehicleFinish {
         float lens = 0.0;
         float core = 0.0;
         if (ndAtlas == 1.0) {
-            // Street GT: circular rear rings and paired projector lamps.
-            float r = rear ? length((ndLens - float2(0.625, 0.623)) / float2(0.094, 0.061))
+            // Street GT: quad taillights and two projector lamps.
+            float r = !rear ? length((ndLens - float2(0.625, 0.623)) / float2(0.094, 0.061))
                            : min(distance(ndLens, float2(0.464, 0.685)),
                                  distance(ndLens, float2(0.685, 0.685))) / 0.078;
-            if (rear ? ndBody.z > 2.045 : ndBody.z < -2.13) {
+            if (rear ? ndBody.z > 2.13 : ndBody.z < -2.045) {
                 lens = 1.0 - smoothstep(0.86, 1.0, r);
-                core = rear ? 1.0 - smoothstep(0.055, 0.24, abs(r - 0.69))
+                core = rear ? 1.0 - smoothstep(0.075, 0.31, abs(r - 0.66))
                             : 1.0 - smoothstep(0.25, 0.93, r);
             }
         } else {
             // The strip lenses use their source pigment to retain the trim
             // between diodes. The chassis bounds exclude other bright paint.
             bool apex = ndAtlas == 2.0;
-            float2 center = apex ? (rear ? float2(0.505, 0.534) : float2(0.467, 0.680))
-                                 : (rear ? float2(0.618, 0.402) : float2(0.455, 0.710));
-            float2 span = apex ? (rear ? float2(0.207, 0.055) : float2(0.222, 0.050))
-                               : (rear ? float2(0.109, 0.029) : float2(0.180, 0.069));
+            float2 center = apex ? (!rear ? float2(0.505, 0.534) : float2(0.467, 0.680))
+                                 : (!rear ? float2(0.618, 0.402) : float2(0.455, 0.710));
+            float2 span = apex ? (!rear ? float2(0.207, 0.055) : float2(0.222, 0.050))
+                               : (!rear ? float2(0.109, 0.029) : float2(0.180, 0.069));
             float2 d = abs(ndLens - center) / span;
-            if (rear ? ndBody.z > (apex ? 2.0 : 2.244) : ndBody.z < (apex ? -2.08 : -2.16)) {
-                float glass = rear ? smoothstep(0.20, 0.42, ndSource.r)
+            if (rear ? ndBody.z > (apex ? 2.08 : 2.16) : ndBody.z < (apex ? -2.0 : -2.244)) {
+                float glass = !rear ? smoothstep(0.20, 0.42, ndSource.r)
                                    : smoothstep(0.06, 0.21, ndSource.r - ndSource.g);
                 lens = (1.0 - smoothstep(0.88, 1.0, max(d.x, d.y))) * glass;
                 core = 1.0 - smoothstep(0.18, 0.80, d.y);
@@ -184,7 +230,8 @@ enum VehicleFinish {
         if (lens > 0.0) {
             float3 tint = rear ? float3(1.0, 0.009, 0.014) : float3(0.78, 0.91, 1.0);
             float power = rear ? mix(6.6, 11.0, saturate(ndNightBrake - 1.0)) : 11.5;
-            _surface.emission.rgb += tint * (lens * power * (0.58 + 0.42 * core));
+            float pattern = (rear && ndAtlas == 1.0) ? 0.024 + 0.94 * core : 0.58 + 0.42 * core;
+            _surface.emission.rgb += tint * (lens * power * pattern);
             _surface.diffuse.rgb = mix(_surface.diffuse.rgb, tint * 0.13, lens);
             _surface.roughness = mix(_surface.roughness, 0.145, lens);
             _surface.metalness *= 1.0 - lens;

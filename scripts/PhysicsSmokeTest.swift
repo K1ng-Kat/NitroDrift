@@ -111,6 +111,51 @@ struct PhysicsSmoke {
             precondition(frame.speed.isFinite && frame.slipAngle.isFinite,
                          "Analog handbrake physics must be finite")
         }
+        // Wall contacts must stay on the road and preserve a legal exit.
+        func streetStep(_ c: inout CarDynamics, _ input: DriverInput, wet: Bool = false) -> CarDynamics.Frame {
+            let f = c.step(dt: dt, input: input, engine: 0, handling: 0, brakes: 0,
+                           carTier: 0, assist: true, boosting: false,
+                           surfaceGrip: wet ? 0.73 : 1, streetBounds: true)
+            let dx = abs(f.x - (f.x / 150).rounded() * 150)
+            let dz = abs(f.z - (f.z / 150).rounded() * 150)
+            precondition(max(abs(f.x), abs(f.z)) < 497 && min(dx, dz) <= 10.900001)
+            return f
+        }
+        for steer in [-1.0, 0, 1] {
+            var strike = CarDynamics()
+            strike.x = 10.89
+            strike.heading = .pi / 2
+            strike.speed = 25
+            var escape = gas
+            escape.analogSteering = steer
+            var impacts = 0
+            for _ in 0..<180 {
+                if streetStep(&strike, escape, wet: true).hitWall { impacts += 1 }
+            }
+            precondition(impacts == 1 && strike.x < 10.8 && abs(strike.z - 35) > 1)
+            precondition(steer == 0 || (strike.z - 35) * steer > 0, "Wrong recovery direction")
+        }
+        var stopped = CarDynamics()
+        stopped.x = 10.9
+        stopped.heading = .pi / 2
+        for _ in 0..<90 { _ = streetStep(&stopped, turn) }
+        precondition(stopped.speed == 0 && abs(stopped.heading) < 0.2, "Cannot steer off wall at rest")
+        var scrape = CarDynamics()
+        scrape.x = 10.89
+        scrape.speed = 25
+        scrape.heading = 0.15
+        for _ in 0..<30 { _ = streetStep(&scrape, gas) }
+        precondition(scrape.speed > 20 && scrape.z < 30, "Lost tangential speed on sideswipe")
+        for side in [-1.0, 1.0] {
+            var corner = CarDynamics()
+            corner.x = side * 496.99
+            corner.z = 10.89
+            corner.speed = 25
+            corner.heading = side * 0.75 * .pi
+            for _ in 0..<240 { _ = streetStep(&corner, gas) }
+            precondition(abs(corner.x) < 490, "Pinned in map corner")
+        }
+        print("PASS: wall slides, steering at rest, head-on exits and dead-end corners")
         print("PASS: acceleration, braking, gears, cornering, wet grip, controller and stability")
     }
 }

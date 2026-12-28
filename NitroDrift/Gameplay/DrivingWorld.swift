@@ -94,6 +94,7 @@ final class DrivingWorld {
         }
         weatherFX.update(x: positionX, z: positionZ)
 
+        let startX = positionX, startZ = positionZ
         if lastResetToken != session.resetToken {
             lastResetToken = session.resetToken
             resetCar()
@@ -136,6 +137,15 @@ final class DrivingWorld {
             paintMaterial.setValue(power, forKey: "ndNightBrake")
             lampState = power
         }
+        if session.phase == .driving {
+            // Follow the chassis translation exactly. Interpolate only changes
+            // to the relative pose (turns and camera mode transitions).
+            let dx = Float(positionX - startX)
+            let dz = Float(positionZ - startZ)
+            camera.simdPosition += SIMD3<Float>(dx, 0, dz)
+            cameraLookTarget.x += dx
+            cameraLookTarget.z += dz
+        }
         updateCamera(delta, session: session)
         let shutter = film.update(eye: camera, dt: dt, session: session, speed: velocity)
         city?.update(camera: camera.position, time: session.timeOfDay,
@@ -151,9 +161,9 @@ final class DrivingWorld {
         // The final component is the beam range or red spill intensity.
         var head: SIMD4<Float>, tail: SIMD4<Float>
         switch displayedStyle {
-        case .street: head = [0.58, 0.69, 2.15, 32]; tail = [0.63, 0.63, 2.16, 5]
-        case .sport:  head = [0.47, 0.68, 2.11, 32]; tail = [0.49, 0.54, 2.17, 5]
-        case .hyper:  head = [0.46, 0.71, 2.18, 32]; tail = [0.62, 0.40, 2.27, 5]
+        case .street: head = [0.63, 0.63, 2.16, 32]; tail = [0.58, 0.69, 2.15, 5]
+        case .sport:  head = [0.49, 0.54, 2.17, 32]; tail = [0.47, 0.68, 2.11, 5]
+        case .hyper:  head = [0.62, 0.40, 2.27, 32]; tail = [0.46, 0.71, 2.18, 5]
         }
         if fallbackHeads != nil {
             head = [0.76, 1.06, 2.30, 32]
@@ -288,25 +298,17 @@ final class DrivingWorld {
                                   carTier: session.carStyle.rawValue,
                                   assist: session.handlingAssist, boosting: canNitro,
                                   surfaceGrip: session.weather == .rain ? 0.73 : 1.0)
-        let previousX = dynamics.x, previousZ = dynamics.z
+        var hitWall = false
         for _ in 0..<count {
             frame = dynamics.step(dt: substep, input: input, engine: session.engineLevel,
                                   handling: session.handlingLevel, brakes: session.brakeLevel,
                                   carTier: session.carStyle.rawValue,
                                   assist: session.handlingAssist, boosting: canNitro,
-                                  surfaceGrip: session.weather == .rain ? 0.73 : 1.0)
+                                  surfaceGrip: session.weather == .rain ? 0.73 : 1.0,
+                                  streetBounds: true)
+            hitWall = hitWall || frame.hitWall
         }
-        let roadX = abs(dynamics.x - (dynamics.x / 150.0).rounded() * 150.0)
-        let roadZ = abs(dynamics.z - (dynamics.z / 150.0).rounded() * 150.0)
-        let withinMap = abs(dynamics.x) < 497 && abs(dynamics.z) < 497
-        if !withinMap || (roadX > 10.9 && roadZ > 10.9) {
-            // Soft collision with the curb/building perimeter. Keep heading
-            // intact but do not teleport or propel through solid blocks.
-            dynamics.x = previousX
-            dynamics.z = previousZ
-            dynamics.impact(strength: 0.60)
-            session.damage = min(100, session.damage + 0.08)
-        }
+        if hitWall { session.damage = min(100, session.damage + 0.08) }
 
         positionX = dynamics.x
         positionZ = dynamics.z
@@ -413,9 +415,9 @@ final class DrivingWorld {
                 targetX += forwardX * 9
                 targetZ += forwardZ * 9
             default: // chase
-                let trailingDistance = 6.5 + min(2.7, velocity * 0.045)
+                let trailingDistance = 6.5
                 desiredX = positionX - forwardX * trailingDistance
-                desiredY = 2.45 + min(0.72, velocity * 0.014)
+                desiredY = 2.45
                 desiredZ = positionZ - forwardZ * trailingDistance
                 targetX += forwardX * 10
                 targetY = 1.25
@@ -437,8 +439,8 @@ final class DrivingWorld {
             targetY = 0.95
         }
 
-        // Narrow enough for readable corners, wider with speed for depth cues.
-        let desiredFOV = session.phase == .driving ? 61.0 + min(10.0, velocity * 0.20) : 57.0
+        // Keep the driving lens fixed through acceleration, nitro and braking.
+        let desiredFOV = session.phase == .driving ? 61.0 : 57.0
         let oldFOV = Double(camera.camera?.fieldOfView ?? 68.0)
         camera.camera?.fieldOfView = CGFloat(oldFOV + (desiredFOV - oldFOV) * min(1, dt * 3.4))
 
@@ -573,6 +575,23 @@ final class DrivingWorld {
         let trunks = material(UIColor(red: 0.23, green: 0.17, blue: 0.13, alpha: 1), roughness: 0.95)
         let leafMat = material(UIColor(red: 0.10, green: 0.17, blue: 0.12, alpha: 1), roughness: 0.93)
         receivers += [trunks, leafMat]
+        // Build an irregular crown once, then share one mesh across all trees.
+        let foliage = SCNNode()
+        let clump = SCNSphere(radius: 1)
+        clump.segmentCount = 9
+        clump.firstMaterial = leafMat
+        for i in 0..<31 {
+            let a = Float(i) * 2.39996
+            let t = Float(i) / 30
+            let spread = sqrt(1 - t) * (0.58 + 0.19 * sin(a * 5.7))
+            let tuft = SCNNode(geometry: clump)
+            tuft.position = SCNVector3(cos(a) * spread, 1.52 * t - 0.75, sin(a) * spread)
+            let radius = 0.44 + 0.13 * cos(a * 3.7)
+            tuft.scale = SCNVector3(radius, radius * 1.24, radius)
+            tuft.eulerAngles.y = a
+            foliage.addChildNode(tuft)
+        }
+        let crown = foliage.flattenedClone()
         for road in [-300.0, -150, 0, 150, 300] {
             for segment in [-375.0, -225, -75, 75, 225, 375] {
                 if random(3) == 0 { continue }
@@ -580,9 +599,10 @@ final class DrivingWorld {
                 trunk.geometry?.firstMaterial = trunks
                 trunk.position = SCNVector3(Float(road + 15.6), 2.6, Float(segment))
                 scene.rootNode.addChildNode(trunk)
-                let canopy = SCNNode(geometry: SCNSphere(radius: CGFloat(2.1 + Double(random(6)) * 0.15)))
-                canopy.geometry?.firstMaterial = leafMat
-                canopy.scale = SCNVector3(0.93, 1.35, 0.93)
+                let canopy = crown.clone()
+                let radius = Float(2.1 + Double(random(6)) * 0.15)
+                canopy.scale = SCNVector3(radius, radius, radius)
+                canopy.eulerAngles.y = Float(segment + road)
                 canopy.position = SCNVector3(Float(road + 15.6), 6.5, Float(segment))
                 canopy.castsShadow = true
                 scene.rootNode.addChildNode(canopy)
