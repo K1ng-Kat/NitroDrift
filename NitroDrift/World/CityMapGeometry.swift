@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 enum CityDistrict: String, CaseIterable {
     case westEnd = "WEST END"
@@ -23,8 +26,8 @@ struct CityMapGeometry {
 
     init(size: CGSize, focus: CGPoint? = nil) {
         let side = min(size.width, size.height)
-        let ratio = focus == nil ? max(1, side - 28) / (Self.extent * 2) : 0.19
-        let center = focus ?? .zero
+        let ratio: Double = focus == nil ? max(1, side - 28) / (Self.extent * 2) : 0.19
+        let center = focus ?? CGPoint(x: 0, y: 0)
         scale = ratio
         origin = CGPoint(x: size.width / 2 - center.x * ratio,
                          y: size.height / 2 - center.y * ratio)
