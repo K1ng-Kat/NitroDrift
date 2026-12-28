@@ -32,6 +32,9 @@ enum NightLightingShots {
         func take(_ name: String, _ eye: SCNVector3? = nil, _ target: SCNVector3 = SCNVector3Zero,
                   glow: Bool = true, dt: Double? = 0.016, capture: Bool = false) {
             if let dt { world.advance(dt, session: test) }
+            if eye == nil {
+                precondition(abs(world.pointOfView.simdWorldRight.y) < 0.001, "Camera roll in " + name)
+            }
             // Compare matched frames with no in-scattering or no rain geometry.
             if name == "still" {
                 world.scene.rootNode.childNode(withName: "illuminated-rain", recursively: false)?.isHidden = true

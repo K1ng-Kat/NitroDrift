@@ -116,6 +116,16 @@ enum VehicleAssetLoader {
         let wheels = names.compactMap { modelRoot.childNode(withName: $0, recursively: true) }
         // If wheels are not properly rigged, render the model but leave wheel
         // steering disabled rather than modifying someone else's mesh.
+        if style == .street && url.pathExtension == "usdz" {
+            // Fit the recessed 396 x 85 mm rear plate on the bundled GT.
+            let panel = SCNPlane(width: 0.398, height: 0.088)
+            panel.cornerRadius = 0.008
+            panel.firstMaterial = VehicleFinish.rearPlate()
+            let plate = SCNNode(geometry: panel)
+            plate.position = SCNVector3(0, 0.561, 2.154)
+            plate.castsShadow = false
+            orientation.addChildNode(plate)
+        }
         parent.addChildNode(orientation)
         return VehicleArt.Assembly(wheels: wheels.count == 4 ? wheels : [], flames: [], brakeLights: [])
     }

@@ -83,7 +83,44 @@ enum VehicleFinish {
     float ndF = 0.12 + 0.78 * pow(ndEdge, 4.0);
     _surface.emission.rgb += ndProbe * ndF;
     _surface.metalness = 0.24;
+    float ndGlassSky = smoothstep(0.78, 1.26, ndPos.y);
+    _surface.emission.rgb += float3(0.014, 0.028, 0.052) * ndGlassSky * ndGlassSky;
     """
+
+    private static let plateImage: UIImage = {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let size = CGSize(width: 448, height: 100)
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor(white: 0.58, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: 0.035, green: 0.05, blue: 0.08, alpha: 1).setFill()
+            context.fill(CGRect(x: 5, y: 5, width: 438, height: 90))
+            let text = NSAttributedString(string: "NITRO", attributes: [
+                .foregroundColor: UIColor(white: 0.94, alpha: 1),
+                .font: UIFont.monospacedSystemFont(ofSize: 86, weight: .heavy), .kern: 13
+            ])
+            let extent = text.size()
+            text.draw(at: CGPoint(x: (size.width - extent.width + 13) * 0.5,
+                                  y: (size.height - extent.height) * 0.5))
+            UIColor.orange.setFill()
+            for x in [25, 408] {
+                context.fill(CGRect(x: x, y: 24, width: 15, height: 52))
+            }
+        }
+    }()
+
+    static func rearPlate() -> SCNMaterial {
+        let plate = SCNMaterial()
+        plate.diffuse.contents = plateImage
+        plate.diffuse.mipFilter = .linear
+        plate.emission.contents = plateImage
+        plate.emission.intensity = 0.24
+        plate.emission.mipFilter = .linear
+        plate.metalness.contents = 0.23
+        SurfaceDetail.apply(to: plate, scale: 190, relief: 0.014, roughness: 0.42)
+        return plate
+    }
 
     static func paint(_ color: UIColor) -> SCNMaterial {
         let m = SCNMaterial()
@@ -185,7 +222,24 @@ enum VehicleFinish {
         _surface.metalness = 0.68;
         _surface.roughness = 0.32;
     }
+    if (ndAtlas == 1.0 && ndBody.z > 1.75 && ndBody.y > 0.949) {
+        // Satin carbon wing. Keep the narrow polished trailing lip.
+        float ndLip = smoothstep(2.01, 2.034, ndBody.z);
+        _surface.diffuse.rgb = float3(0.018, 0.024, 0.036) + ndLip * 0.07;
+        _surface.emission.rgb = ndProbe * 0.13;
+        _surface.roughness = 0.32 - 0.11 * ndLip;
+        _surface.metalness = 0.58;
+        _surface.clearCoat = 0.54;
+    }
     if (ndAtlas == 1.0 && ndBody.z > 2.12) {
+        if (ndBody.y < 0.35) {
+            float pipe = smoothstep(2.21, 2.235, ndBody.z);
+            _surface.diffuse.rgb *= 0.18 + 0.16 * pipe;
+            _surface.metalness = 0.38 + 0.53 * pipe;
+            _surface.roughness = 0.4 - 0.18 * pipe;
+        }
+        float ndLipShadow = 1.0 - smoothstep(0.73, 0.83, ndBody.y);
+        _surface.diffuse.rgb *= 0.67 + 0.33 * ndLipShadow;
         float2 ndTrim = abs(ndLens - float2(0.575, 0.685)) - float2(0.11, 0.0);
         float ndSurround = 1.0 - smoothstep(0.098, 0.114, length(max(ndTrim, 0.0)));
         _surface.diffuse.rgb = mix(_surface.diffuse.rgb, float3(0.026,0.008,0.012), ndSurround);
@@ -230,7 +284,7 @@ enum VehicleFinish {
         if (lens > 0.0) {
             float3 tint = rear ? float3(1.0, 0.009, 0.014) : float3(0.78, 0.91, 1.0);
             float power = rear ? mix(6.6, 11.0, saturate(ndNightBrake - 1.0)) : 11.5;
-            float pattern = (rear && ndAtlas == 1.0) ? 0.024 + 0.94 * core : 0.58 + 0.42 * core;
+            float pattern = (rear && ndAtlas == 1.0) ? 0.009 + 0.98 * core : 0.58 + 0.42 * core;
             _surface.emission.rgb += tint * (lens * power * pattern);
             _surface.diffuse.rgb = mix(_surface.diffuse.rgb, tint * 0.13, lens);
             _surface.roughness = mix(_surface.roughness, 0.145, lens);

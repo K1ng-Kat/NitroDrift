@@ -458,7 +458,13 @@ final class DrivingWorld {
             camera.position.y + (Float(desiredY) - camera.position.y) * lerp,
             camera.position.z + (Float(desiredZ) - camera.position.z) * lerp
         )
-        camera.look(at: cameraLookTarget)
+        if session.phase == .driving {
+            // A recovery turn can swing through 180 degrees. Reusing the
+            // last tilted up vector accumulates roll even after a reset.
+            camera.look(at: cameraLookTarget, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
+        } else {
+            camera.look(at: cameraLookTarget)
+        }
     }
 
     private func createEnvironment() {
@@ -525,6 +531,8 @@ final class DrivingWorld {
         // Raised sidewalks along blocks, leaving intersections open.
         let concrete = material(UIColor(red: 0.15, green: 0.16, blue: 0.19, alpha: 1), roughness: 0.89)
         let curb = material(UIColor(red: 0.32, green: 0.34, blue: 0.38, alpha: 1), roughness: 0.77)
+        CityVisuals.finishPaving(concrete)
+        CityVisuals.finishPaving(curb)
         receivers += [concrete, curb]
         for road in stride(from: -450, through: 450, by: 150) {
             for segment in stride(from: -375, through: 375, by: 150) {

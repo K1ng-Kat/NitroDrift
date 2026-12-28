@@ -36,6 +36,30 @@ enum CityVisuals {
     private static let asphaltRoughness = packagedMap("roughness")
     private static let asphaltNormal = packagedMap("normal")
 
+    static func finishPaving(_ material: SCNMaterial) {
+        // Match the 1.5 m slab grid on the instanced shop aprons. Project
+        // short contact shadows at poles, traffic masts and litter bins.
+        material.shaderModifiers?[.surface]?.append("\n" + """
+        float3 ndPavingPos = (scn_frame.inverseViewTransform * float4(_surface.position.xyz, 1.0)).xyz;
+        float2 ndTile = ndPavingPos.xz / 1.5;
+        float2 ndSeam = abs(fract(ndTile + 0.5) - 0.5) * 1.5;
+        float ndCut = 1.0 - smoothstep(0.003, 0.028, min(ndSeam.x, ndSeam.y));
+        float ndVisible = 1.0 - smoothstep(16.0, 63.0, length(_surface.position.xyz));
+        float ndSlab = ndParticle(float3(floor(ndTile + 0.5), 0.0)).y;
+        float2 ndCross = ndPavingPos.xz - 150.0 * round(ndPavingPos.xz / 150.0);
+        float2 ndLocal = abs(ndCross.x) < abs(ndCross.y) ? ndCross : ndCross.yx;
+        float ndPerp = abs(ndLocal.x) - 13.2;
+        float ndAlong = abs(ndLocal.y);
+        float ndPole = min(min(abs(ndAlong - 75.0), abs(ndAlong - 39.0)), abs(ndAlong - 13.2));
+        float ndShade = 1.0 - smoothstep(0.1, 0.83, length(float2(ndPole, ndPerp)));
+        float ndSign = (abs(ndCross.x) < abs(ndCross.y) ? -1.0 : 1.0) * sign(ndLocal.x);
+        float ndBin = abs(ndLocal.y - 3.0 * ndSign);
+        ndShade = max(ndShade, 1.0 - smoothstep(0.33, 1.13, length(float2(ndBin - 39.0, ndPerp - 0.23))));
+        _surface.diffuse.rgb *= (0.83 + 0.26 * ndSlab) * (1.0 - ndVisible * (0.48 * ndCut + 0.47 * ndShade));
+        _surface.roughness = clamp(_surface.roughness - ndSlab * 0.17 + ndCut * 0.08, 0.29, 0.97);
+        """)
+    }
+
     static func roadMaterial(horizontal: Bool = false) -> SCNMaterial {
         let mat = SCNMaterial()
         mat.lightingModel = .physicallyBased
