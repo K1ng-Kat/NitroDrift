@@ -51,6 +51,7 @@ final class DrivingWorld {
     private var ambientLight: SCNLight?
     private var displayedTimeOfDay: StreetTimeOfDay?
     private var city: InstancedMesh?
+    var renderedFrames: Int { city?.renderedFrames ?? 0 }
     private let cinematicDetails = SCNNode()
     private var cinematicFixtures: [SCNNode] = []
 

@@ -115,6 +115,16 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     private var pipelines: [Pass: MTLRenderPipelineState] = [:]
     private let lock = NSLock()
     private var frame = Frame()
+    private var draws = 0
+
+    // The pose pass runs once per main image. Reflections and recording
+    // subframes exclude its category. SCNView's didRenderScene callback
+    // can be skipped entirely with a multi-pass SCNTechnique.
+    var renderedFrames: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return draws
+    }
 
     init?(scene: SCNScene, buildings: Bool) {
         guard let ready = buildings ? Self.generated : Self.streetsOnly else { return nil }
@@ -204,6 +214,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
               let state = pipeline(for: pass, batch: batch) else { return }
         let mvp = simd_float4x4(matrix.scnMatrix4Value)
         lock.lock()
+        if batch == .shutter { draws += 1 }
         var current = frame
         let images = exposure
         lock.unlock()

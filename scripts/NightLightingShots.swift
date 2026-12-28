@@ -26,8 +26,8 @@ enum NightLightingShots {
         }
         report(String(format: "scene ready %.3fs", CACurrentMediaTime() - started))
         session.input.gas = true
-        Timer.scheduledTimer(withTimeInterval: 0.10, repeats: true) { timer in
-            let total = host.frames.total
+        let probe = Timer(timeInterval: 0.10, repeats: true) { timer in
+            let total = world.renderedFrames
             guard total > 0 else { return }
             let now = CACurrentMediaTime()
             if first == nil {
@@ -58,6 +58,7 @@ enum NightLightingShots {
                 try? Data([1]).write(to: directory.appending(path: "drive-done"), options: .atomic)
             }
         }
+        RunLoop.main.add(probe, forMode: .common)
     }
 
     static func run(_ world: DrivingWorld, view: SCNView) {

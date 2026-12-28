@@ -23,7 +23,6 @@ struct GameSceneView: UIViewRepresentable {
 
     static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
         coordinator.stop()
-        view.delegate = nil
         view.isPlaying = false
         view.rendersContinuously = false
         view.technique = nil
@@ -52,7 +51,6 @@ struct GameSceneView: UIViewRepresentable {
         private var quality: GraphicsQuality?
         private var viewport = CGSize.zero
         private var budget = FrameBudget()
-        let frames = RenderCount()
 
         init(session: GameSession) { self.session = session }
 
@@ -98,9 +96,8 @@ struct GameSceneView: UIViewRepresentable {
                 world.uploadVehicleLights(queue: queue)
                 world.reflectRoad(from: world.pointOfView, pixels: pixelSize(view), queue: queue)
             }
-            view.pointOfView = world.pointOfView
             view.scene = world.scene
-            view.delegate = frames
+            view.pointOfView = world.pointOfView
             view.isPlaying = true
             view.rendersContinuously = true
             start()
@@ -181,7 +178,7 @@ struct GameSceneView: UIViewRepresentable {
             let elapsed = now - sampleTime
             let changed = quality != preset || viewport != view.bounds.size || activeDrive != driving
             guard force || changed || elapsed >= 2 || sampleTime == 0 else { return }
-            let rendered = frames.total
+            let rendered = world?.renderedFrames ?? 0
             let process = ProcessInfo.processInfo
             let thermal = process.thermalState
             lowPower = process.isLowPowerModeEnabled
@@ -223,7 +220,7 @@ struct GameSceneView: UIViewRepresentable {
             world.advance(dt, session: session)
             // A busy renderer can miss display ticks. Do not queue several
             // mirrors or recording pairs for one displayed image.
-            let drawn = frames.total
+            let drawn = world.renderedFrames
             if drawn != lastAuxiliaryFrame || now - lastAuxiliaryTime >= 0.10,
                let queue = view.commandQueue {
                 lastAuxiliaryFrame = drawn
@@ -246,25 +243,5 @@ struct GameSceneView: UIViewRepresentable {
         }
 
         deinit { displayLink?.invalidate() }
-    }
-}
-
-/// SceneKit may call back on its renderer thread. Publish only a counter,
-/// never observable UI or simulation state.
-final class RenderCount: NSObject, SCNSceneRendererDelegate {
-    private let lock = NSLock()
-    private var count = 0
-    private var lastTime = -Double.infinity
-
-    var total: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return count
-    }
-
-    func renderer(_ renderer: SCNSceneRenderer, didRenderScene scene: SCNScene, atTime time: TimeInterval) {
-        lock.lock()
-        if time != lastTime { count += 1; lastTime = time }
-        lock.unlock()
     }
 }

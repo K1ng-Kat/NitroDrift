@@ -56,7 +56,7 @@ jobs:
           file = Path("NitroDrift/Rendering/GameSceneView.swift")
           source = file.read_text()
           load = "        func load(into view: SCNView) {"
-          attach = "            view.pointOfView = world.pointOfView"
+          attach = "            view.scene = world.scene"
           start = "            start()"
           for anchor in [load, attach, start]:
               assert source.count(anchor) == 1, anchor
