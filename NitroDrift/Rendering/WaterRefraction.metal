@@ -99,6 +99,7 @@ fragment half4 ndBrightPass(NDWaterQuadOut in [[stage_in]],
     constexpr sampler nearestLight(coord::normalized, address::clamp_to_edge, filter::nearest);
     float2 texel = 1.0 / float2(colorSampler.get_width(), colorSampler.get_height());
     float3 sum = 0.0;
+    float hottest = 0.0;
     for (int y = 0; y < 4; ++y) {
         for (int x = 0; x < 4; ++x) {
             float2 uv = in.uv + (float2(x, y) - 1.5) * texel;
@@ -106,11 +107,12 @@ fragment half4 ndBrightPass(NDWaterQuadOut in [[stage_in]],
             float peak = max(c.r, max(c.g, c.b));
             float luminance = dot(c, float3(0.2126, 0.7152, 0.0722));
             float energy = max(luminance, 0.52 * peak);
+            hottest = max(hottest, max(luminance, 0.65 * peak));
             float amount = max(energy - 1.65, 0.0) / max(energy, 0.001);
             sum += c * min(amount, 8.0 / max(peak, 0.001));
         }
     }
-    return half4(half3(sum / 16.0), 1.0h);
+    return half4(half3(sum / 16.0), half(hottest));
 }
 
 // Separable Gaussian on the quarter-size bright image. Bilinear filtering
@@ -140,10 +142,8 @@ fragment half4 ndBlurY(NDWaterQuadOut in [[stage_in]],
 half4 ndNightOutput(float4 source, float3 bloom)
 {
     float3 color = source.rgb + 0.20 * bloom;
-    // Roll off the brightest highlights while preserving dim street tones.
-    float3 excess = max(color - 0.70, 0.0);
-    float3 mapped = min(color, 0.70) + 0.30 * excess / (0.30 + excess);
-    return half4(half3(mapped), half(source.a));
+    // Preserve highlights for the shutter, streaks and film shoulder.
+    return half4(half3(color), half(source.a));
 }
 
 #include "AirSlices.h"

@@ -37,22 +37,7 @@ struct GameSceneView: UIViewRepresentable {
             uiView.antialiasingMode = desired
         }
         uiView.isJitteringEnabled = session.graphicsQuality == .ultra
-        let useRefraction = session.graphicsQuality == .ultra
-            && session.weather == .rain
-            && session.screenRefractionEnabled
-        let night = session.timeOfDay == .night
-        let coordinator = context.coordinator
-        if coordinator.nightAir != night || coordinator.refractionActive != useRefraction {
-            if coordinator.refractionActive {
-                coordinator.roadReference.removeFromParentNode()
-            }
-            uiView.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: useRefraction)
-            coordinator.nightAir = night
-            coordinator.refractionActive = useRefraction && uiView.technique != nil
-            if coordinator.refractionActive {
-                coordinator.world.scene.rootNode.addChildNode(coordinator.roadReference)
-            }
-        }
+        context.coordinator.configureFilm(uiView)
     }
 
     static func dismantleUIView(_ uiView: SCNView, coordinator: Coordinator) {
@@ -68,10 +53,34 @@ struct GameSceneView: UIViewRepresentable {
         private let gamepad = RacingGamepad()
         weak var view: SCNView?
         lazy var roadReference = ScreenSpaceWater.referenceGrid()
-        var nightAir = false
-        var refractionActive = false
+        private var nightAir = false
+        private var refractionActive = false
         private var displayLink: CADisplayLink?
         private var previousTimestamp: CFTimeInterval = 0
+
+        func configureFilm(_ view: SCNView) {
+            let useRefraction = session.graphicsQuality == .ultra
+                && session.weather == .rain
+                && session.screenRefractionEnabled
+            let night = session.timeOfDay == .night
+            // Follow system capture without starting a recorder or touching
+            // the HUD. Check on display ticks as capture can start mid-race.
+            let captured: Bool
+            if #available(iOS 18.4, *) {
+                captured = view.traitCollection.sceneCaptureState == .active
+            } else {
+                captured = view.window?.screen.isCaptured ?? false
+            }
+            guard view.technique == nil || nightAir != night || refractionActive != useRefraction ||
+                    world.film.recording != captured else { return }
+            world.film.recording = captured
+            view.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: useRefraction,
+                                                            recording: captured)
+            nightAir = night
+            if refractionActive { roadReference.removeFromParentNode() }
+            refractionActive = useRefraction && view.technique != nil
+            if refractionActive { world.scene.rootNode.addChildNode(roadReference) }
+        }
 
         init(session: GameSession) {
             self.session = session
@@ -92,6 +101,7 @@ struct GameSceneView: UIViewRepresentable {
         @objc private func tick(_ display: CADisplayLink) {
             let dt = previousTimestamp > 0 ? display.timestamp - previousTimestamp : 1.0 / 60.0
             previousTimestamp = display.timestamp
+            if let view { configureFilm(view) }
             gamepad.poll(session)
             world.advance(dt, session: session)
             if session.timeOfDay == .night, let queue = view?.commandQueue {

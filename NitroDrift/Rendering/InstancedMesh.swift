@@ -20,13 +20,14 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     }
 
     private struct Frame {
+        var shutter = matrix_identity_float4x4
         var clock: Float = 0
         var streakCount = 0
         var camera: SIMD4<Float> = [3.5, 4, 47, 1]
         var lighting: SIMD4<Float> = [1, 0, 2, 0] // time of day, horizontal/vertical lens, rain
     }
 
-    private enum Batch { case city, volume, rain }
+    private enum Batch { case city, volume, rain, shutter }
 
     private struct Pass: Hashable {
         let batch: Batch
@@ -37,6 +38,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     }
 
     private let node = SCNNode()
+    private let shutterNode = SCNNode()
     private let volume = SCNNode()
     private let rain = SCNNode()
     private let volumeDepth: MTLDepthStencilState
@@ -115,35 +117,41 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         rain.name = "illuminated-rain"
         rain.categoryBitMask = PlanarRoadReflection.mainViewOnly
         rain.renderingOrder = 850
-        for layer in [rain, volume] {
+        shutterNode.name = "film-view-transform"
+        shutterNode.categoryBitMask = FilmShutter.transformMask
+        for layer in [rain, volume, shutterNode] {
             layer.boundingBox = (SCNVector3(-560, -20, -560), SCNVector3(560, 175, 560))
             layer.castsShadow = false
-            layer.isHidden = true
+            layer.isHidden = layer !== shutterNode
             layer.rendererDelegate = self
             scene.rootNode.addChildNode(layer)
         }
     }
 
     deinit {
-        for layer in [node, rain, volume] { layer.rendererDelegate = nil }
+        for layer in [node, rain, volume, shutterNode] { layer.rendererDelegate = nil }
     }
 
     func update(camera: SCNVector3, time: StreetTimeOfDay, wet: Bool, signals: SIMD2<Float>,
-                elapsed: Double, quality: GraphicsQuality) {
+                elapsed: Double, quality: GraphicsQuality, shutter: simd_float4x4) {
         let mode: Float = time == .day ? 0 : time == .sunset ? 1 : 2
         let drops = quality == .ultra ? 6800 : quality == .cinematic ? 5200 : 3500
         let hideVolume = time != .night
         if volume.isHidden != hideVolume { volume.isHidden = hideVolume }
         if rain.isHidden == wet { rain.isHidden = !wet }
         lock.lock()
-        frame = Frame(clock: Float(elapsed), streakCount: wet ? drops : 0,
+        frame = Frame(shutter: shutter, clock: Float(elapsed), streakCount: wet ? drops : 0,
                       camera: [camera.x, camera.y, camera.z, 1],
                       lighting: [mode, signals.x, signals.y, wet ? 1 : 0])
         lock.unlock()
     }
 
     func renderNode(_ node: SCNNode, renderer: SCNRenderer, arguments: [String: Any]) {
-        let batch: Batch = node === volume ? .volume : node === rain ? .rain : .city
+        let batch: Batch
+        if node === shutterNode { batch = .shutter }
+        else if node === volume { batch = .volume }
+        else if node === rain { batch = .rain }
+        else { batch = .city }
         let pass = renderer.currentRenderPassDescriptor
         guard let encoder = renderer.currentRenderCommandEncoder,
               let matrix = arguments[SCNModelViewProjectionTransform] as? NSValue,
@@ -159,6 +167,14 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         encoder.setRenderPipelineState(state)
         encoder.setDepthStencilState(renderer.usesReverseZ ? reverseDepth : depth)
         encoder.setCullMode(.none)
+        if batch == .shutter {
+            // SceneKit supplies a quad camera to DRAW_QUAD. Pass the actual
+            // eye transform in four texels, once for the entire frame.
+            encoder.setDepthStencilState(volumeDepth)
+            encoder.setFragmentBytes(&current.shutter, length: MemoryLayout<simd_float4x4>.stride, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            return
+        }
         if batch != .city {
             guard let view, let target = pass.colorAttachments[0].texture, let lights else { return }
             let inverseView = simd_inverse(simd_float4x4(view.scnMatrix4Value))
@@ -250,6 +266,9 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         case .city:
             desc.vertexFunction = library.makeFunction(name: "ndCityVertex")
             desc.fragmentFunction = library.makeFunction(name: "ndCityFragment")
+        case .shutter:
+            desc.vertexFunction = library.makeFunction(name: "ndVolumeVertex")
+            desc.fragmentFunction = library.makeFunction(name: "ndShutterTransform")
         case .volume:
             desc.vertexFunction = library.makeFunction(name: "ndVolumeVertex")
             desc.fragmentFunction = library.makeFunction(name: "ndVolumeFragment")

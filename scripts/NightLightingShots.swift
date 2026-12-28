@@ -21,8 +21,11 @@ enum NightLightingShots {
         let grid = ScreenSpaceWater.referenceGrid()
         let size = CGSize(width: 1280, height: 640)
         func take(_ name: String, _ eye: SCNVector3? = nil, _ target: SCNVector3 = SCNVector3Zero,
-                  glow: Bool = true, dt: Double = 0.016) {
-            world.advance(dt, session: test)
+                  glow: Bool = true, dt: Double? = 0.016, capture: Bool = false) {
+            if let dt { world.advance(dt, session: test) }
+            let motion = world.scene.rootNode.childNode(withName: "film-view-transform", recursively: false)
+            motion?.isHidden = name == "frozen"
+            defer { motion?.isHidden = false }
             // Compare matched frames with no in-scattering or no rain geometry.
             if name == "clear" {
                 world.scene.rootNode.childNode(withName: "air-light-volume", recursively: false)?.isHidden = true
@@ -38,7 +41,7 @@ enum NightLightingShots {
             let night = test.timeOfDay == .night
             let refract = test.weather == .rain && test.graphicsQuality == .ultra && test.screenRefractionEnabled
             if refract { world.scene.rootNode.addChildNode(grid) }
-            main.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: refract, bloom: glow)
+            main.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: refract, bloom: glow, recording: capture)
             probe.camera?.wantsHDR = world.pointOfView.camera?.wantsHDR ?? false
             probe.camera?.wantsExposureAdaptation = false
             probe.camera?.exposureOffset = world.pointOfView.camera?.exposureOffset ?? 0
@@ -91,8 +94,32 @@ enum NightLightingShots {
         test.carStyle = .street
         test.timeOfDay = .day
         take("day", SCNVector3(1.5, 1.3, 34), SCNVector3(9.4, 0.65, 24))
-        test.weather = .dry
         test.timeOfDay = .night
+        test.graphicsQuality = .ultra
+        test.start(.freeRide)
+        world.advance(1.0 / 60.0, session: test)
+        test.input.gas = true
+        for _ in 0..<128 { world.advance(0.05, session: test) }
+        // The exact same pose, mask, rain and grain for all three exposures.
+        world.film.recording = true
+        take("motion", dt: 1.0 / 60.0)
+        take("capture", dt: nil, capture: true)
+        take("frozen", dt: nil)
+        world.film.recording = false
+        test.input.analogSteering = 0.35
+        for _ in 0..<12 { world.advance(1.0 / 60.0, session: test) }
+        take("turn")
+        test.cameraMode = 1
+        for _ in 0..<28 { world.advance(1.0 / 60.0, session: test) }
+        take("hood")
+        test.cameraMode = 2
+        for _ in 0..<38 { world.advance(1.0 / 60.0, session: test) }
+        take("aerial")
+        test.input.clear()
+        test.cameraMode = 0
+        test.weather = .dry
+        test.start(.freeRide)
+        for _ in 0..<36 { world.advance(0.05, session: test) }
         take("back")
     }
 }

@@ -7,6 +7,7 @@ import Metal
 /// All art is generated in code, so the first build needs no external assets.
 final class DrivingWorld {
     let scene = SCNScene()
+    lazy var film = FilmShutter(scene: scene)
     private lazy var streets = StreetSystems(scene: scene)
     private lazy var tireTrails = TireTrails(scene: scene)
     private let tireSpray = TireSpray()
@@ -136,9 +137,10 @@ final class DrivingWorld {
             lampState = power
         }
         updateCamera(delta, session: session)
+        let shutter = film.update(eye: camera, dt: dt, session: session, speed: velocity)
         city?.update(camera: camera.position, time: session.timeOfDay,
                      wet: session.weather == .rain, signals: streets.citySignals.lenses,
-                     elapsed: elapsed, quality: session.graphicsQuality)
+                     elapsed: elapsed, quality: session.graphicsQuality, shutter: shutter)
     }
 
     func uploadVehicleLights(queue: MTLCommandQueue) {
@@ -231,7 +233,7 @@ final class DrivingWorld {
         let cinematic = quality != .balanced
         let ultra = quality == .ultra
         configureBloom()
-        camera.camera?.vignettingIntensity = cinematic ? 0.26 : 0
+        camera.camera?.vignettingIntensity = 0 // The final film pass owns the vignette.
         camera.camera?.screenSpaceAmbientOcclusionIntensity = ultra ? 0.47 : cinematic ? 0.32 : 0
         directionalLight?.castsShadow = cinematic
         directionalLight?.shadowSampleCount = ultra ? 8 : cinematic ? 4 : 1
@@ -702,6 +704,11 @@ final class DrivingWorld {
             }
         }
         illuminatePlayer(displayedTimeOfDay == .night)
+        // Tag only the visible vehicle for the sharp foreground pass.
+        // Keep the original reflection bit and leave tire spray untagged.
+        vehicleVisual.enumerateChildNodes { node, _ in
+            if node.geometry != nil { node.categoryBitMask |= FilmShutter.playerMask }
+        }
         tireSpray.attach(to: vehicleVisual)
     }
 
