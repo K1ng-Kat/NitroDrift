@@ -51,6 +51,7 @@ final class DrivingWorld {
     private var ambientLight: SCNLight?
     private var displayedTimeOfDay: StreetTimeOfDay?
     private var city: InstancedMesh?
+    var hasFrameCounter: Bool { city != nil }
     var renderedFrames: Int { city?.renderedFrames ?? 0 }
     private let cinematicDetails = SCNNode()
     private var cinematicFixtures: [SCNNode] = []
@@ -74,7 +75,7 @@ final class DrivingWorld {
         resetCar()
     }
 
-    func advance(_ dt: TimeInterval, session: GameSession) {
+    func advance(_ dt: TimeInterval, session: GameSession, stageOnly: Bool = false) {
         let delta = min(1.0 / 20.0, max(0.0, dt))
         elapsed += delta
 
@@ -112,7 +113,7 @@ final class DrivingWorld {
             installCarGeometry(style: session.carStyle)
         }
 
-        if session.phase == .driving && !session.isPaused {
+        if session.phase == .driving && !session.isPaused && !stageOnly {
             simulate(delta, session: session)
         } else {
             nitroFlames.forEach { $0.isHidden = true }
@@ -133,7 +134,7 @@ final class DrivingWorld {
             paintMaterial.setValue(power, forKey: "ndNightBrake")
             lampState = power
         }
-        if session.phase == .driving {
+        if session.phase == .driving && !reset {
             // Follow the chassis translation exactly. Interpolate only changes
             // to the relative pose (turns and camera mode transitions).
             let dx = Float(positionX - startX)
@@ -289,6 +290,7 @@ final class DrivingWorld {
         heading = dynamics.heading
         velocity = 0
         currentNitro = 100
+        hudElapsed = 0
         driftElapsed = 0
         impactShake = 0
         tireTrails.reset()
@@ -395,9 +397,11 @@ final class DrivingWorld {
 
         hudElapsed += dt
         if hudElapsed >= 0.085 {
-            session.playerX = positionX
-            session.playerZ = positionZ
-            session.playerHeading = heading
+            // @Published invalidates the whole HUD even for equal values.
+            // A newly spawned stationary car needs no repeated UI work.
+            if session.playerX != positionX { session.playerX = positionX }
+            if session.playerZ != positionZ { session.playerZ = positionZ }
+            if session.playerHeading != heading { session.playerHeading = heading }
             if session.mode == .circuit || session.mode == .online {
                 let index = min(session.raceCheckpoint, StreetSystems.checkpoints.count - 1)
                 let gate = StreetSystems.checkpoints[index]
@@ -408,12 +412,14 @@ final class DrivingWorld {
                 let relative = atan2(sin(difference), cos(difference))
                 session.nextGateDirection = relative > 0.45 ? "↗" : relative < -0.45 ? "↖" : "↑"
             }
-            session.speedKPH = Int((abs(velocity) * 3.6).rounded())
-            session.nitro = currentNitro
-            session.gear = frame.gear
-            session.engineRPM = Int(frame.rpm)
-            session.lateralG = frame.lateralG
-            session.tireGrip = frame.gripUsage
+            let speed = Int((abs(velocity) * 3.6).rounded())
+            let rpm = Int(frame.rpm)
+            if session.speedKPH != speed { session.speedKPH = speed }
+            if session.nitro != currentNitro { session.nitro = currentNitro }
+            if session.gear != frame.gear { session.gear = frame.gear }
+            if session.engineRPM != rpm { session.engineRPM = rpm }
+            if session.lateralG != frame.lateralG { session.lateralG = frame.lateralG }
+            if session.tireGrip != frame.gripUsage { session.tireGrip = frame.gripUsage }
             hudElapsed = 0
         }
     }

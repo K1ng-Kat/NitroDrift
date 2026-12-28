@@ -33,6 +33,7 @@ enum NightLightingShots {
         var pedal: RacingTouchControl?
         var stage = 0
         var stopZ = 0.0
+        var driveStart = 0.0
         let probe = Timer(timeInterval: 0.1, repeats: true) { timer in
             guard let window = view.window else { return }
             switch stage {
@@ -41,9 +42,11 @@ enum NightLightingShots {
                 stage = 1
             case 1 where seen("settings-seen"):
                 session.start(.freeRide)
+                driveStart = CACurrentMediaTime()
                 session.input.gas = true
                 stage = 2
             case 2 where session.speedKPH >= 12:
+                precondition(session.isDriveReady)
                 guard let button = brakePedal(window) else { return }
                 let maxHz = window.windowScene?.screen.maximumFramesPerSecond ?? 60
                 let target = view.preferredFramesPerSecond
@@ -68,10 +71,68 @@ enum NightLightingShots {
                 precondition(!session.input.brake)
                 session.input.gas = true
                 stage = 6
-            case 6 where session.gear == 1 && session.speedKPH >= 6:
-                timer.invalidate()
+            case 6 where session.gear == 1 && session.speedKPH >= 12:
                 NSLog("ND-PERF PASS held brake moved the car backwards, gas returned to forward")
+                session.input.gas = false
+                stopZ = session.playerZ
+                session.setMapOpen(true)
+                precondition(session.isMapOpen && !session.isPaused)
+                mark("map-ready")
+                stage = 7
+            case 7 where seen("map-seen"):
+                precondition(session.playerZ < stopZ)
+                session.setMapOpen(false)
+                precondition(!session.isMapOpen && session.phase == .driving)
+                session.start(.circuit)
+                stage = 8
+            case 8 where session.isDriveReady:
+                session.setMapOpen(true)
+                precondition(session.raceCheckpoint == 0 && session.isMapOpen)
+                mark("mapgate-ready")
+                stage = 9
+            case 9 where seen("mapgate-seen"):
+                session.setMapOpen(false)
+                session.goToMenu()
+                session.phase = .garage
+                mark("garage-ready")
+                stage = 10
+            case 10 where seen("garage-seen"):
+                session.setPaint(.amber)
+                let initial = session.cash
+                let price = session.handlingPrice()
+                precondition(session.buyHandling() && session.cash == initial - price)
+                let saved = GameSession()
+                precondition(saved.paint == .amber && saved.handlingLevel == session.handlingLevel)
+                mark("custom-ready")
+                stage = 11
+            case 11 where seen("custom-seen"):
+                session.phase = .levels
+                precondition(!session.unlocked(StreetLevel.all[1]))
+                mark("levels-ready")
+                stage = 12
+            case 12 where seen("levels-seen"):
+                session.startLevel(StreetLevel.all[0])
+                session.input.gas = true
+                stage = 13
+            case 13 where session.speedKPH > 30:
+                mark("challenge-ready")
+                stage = 14
+            case 14 where seen("challenge-seen") && session.raceResult != nil:
+                precondition(session.raceResult?.won == true && GameSession().unlocked(StreetLevel.all[1]))
+                mark("cleared-ready")
+                stage = 15
+            case 15 where seen("cleared-seen"):
+                session.goToMenu()
+                session.resetCar()
+                mark("home-ready")
+                stage = 16
+            case 16 where seen("home-seen"):
+                timer.invalidate()
+                NSLog("ND-PERF PASS live map, saved garage, first level win and unlock")
                 mark("controls-done")
+            case 2 where driveStart > 0 && session.isDriveReady:
+                NSLog("ND-PERF warm Free Ride ready within %.3fs", CACurrentMediaTime() - driveStart)
+                driveStart = 0
             default: break
             }
         }

@@ -141,8 +141,8 @@ final class StreetSystems {
 
         if tickTime > 0.2 {
             tickTime = 0
-            session.district = x >= 140 ? (z < 0 ? "SKYLINE EAST" : "PORT DISTRICT") :
-                               x < -140 ? "WEST END" : (z < -140 ? "MIDTOWN" : "DOWNTOWN")
+            let district = CityDistrict.at(x: x, z: z).rawValue
+            if session.district != district { session.district = district }
         }
 
         guard coolDown <= 0 else { return 0 }

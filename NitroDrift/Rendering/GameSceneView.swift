@@ -44,6 +44,7 @@ struct GameSceneView: UIViewRepresentable {
         private var lastAuxiliaryTime: CFTimeInterval = 0
         private var sampleTime: CFTimeInterval = 0
         private var sampleFrames = 0
+        private var pendingDrive: (token: Int, before: Int, since: CFTimeInterval)?
         private var target = 0
         private var activeDrive = false
         private var highFrameRate = false
@@ -92,11 +93,7 @@ struct GameSceneView: UIViewRepresentable {
         private func attach(_ world: DrivingWorld, to view: SCNView) {
             self.world = world
             configureFilm(view, world: world)
-            world.advance(0, session: session)
-            if session.weather == .rain, let queue = view.commandQueue {
-                world.uploadVehicleLights(queue: queue)
-                world.reflectRoad(from: world.pointOfView, pixels: pixelSize(view), queue: queue)
-            }
+            stageFrame(world, in: view, now: CACurrentMediaTime())
             view.scene = world.scene
             view.pointOfView = world.pointOfView
             // Camera, traffic and the scene clock already animate the view.
@@ -104,6 +101,30 @@ struct GameSceneView: UIViewRepresentable {
             view.rendersContinuously = false
             view.isPlaying = true
             start()
+        }
+
+        /// A warm menu has already drawn frames, but they have the orbit pose.
+        /// Submit the reset car, chase pose and its reflection together. Do not
+        /// step the clock, move traffic or consume a held pedal during load.
+        private func stageFrame(_ world: DrivingWorld, in view: SCNView, now: CFTimeInterval) {
+            let before = world.renderedFrames
+            if session.phase == .driving && !session.isDriveReady {
+                pendingDrive = (session.resetToken, before, now)
+            }
+            SCNTransaction.begin()
+            SCNTransaction.disableActions = true
+            world.advance(0, session: session, stageOnly: true)
+            SCNTransaction.commit()
+            if let queue = view.commandQueue {
+                if session.timeOfDay == .night { world.uploadVehicleLights(queue: queue) }
+                if session.weather == .rain {
+                    world.reflectRoad(from: world.pointOfView, pixels: pixelSize(view), queue: queue)
+                    previousMirror = now
+                }
+                lastAuxiliaryFrame = before
+                lastAuxiliaryTime = now
+            }
+            view.setNeedsDisplay()
         }
 
         private func configureFilm(_ view: SCNView, world: DrivingWorld) {
@@ -178,9 +199,12 @@ struct GameSceneView: UIViewRepresentable {
             let driving = session.phase == .driving && !session.isPaused
             let preset = session.graphicsQuality
             let elapsed = now - sampleTime
+            // Resolve a missed launch budget in the first few seconds instead
+            // of spending six seconds stepping down at the cruising cadence.
+            let interval = driving && session.raceElapsed < 3 ? 0.75 : 2.0
             let changed = quality != preset || viewport != view.bounds.size || activeDrive != driving
                 || highFrameRate != session.highFrameRateEnabled
-            guard force || changed || elapsed >= 2 || sampleTime == 0 else { return }
+            guard force || changed || elapsed >= interval || sampleTime == 0 else { return }
             let rendered = world?.renderedFrames ?? 0
             let process = ProcessInfo.processInfo
             let thermal = process.thermalState
@@ -198,7 +222,7 @@ struct GameSceneView: UIViewRepresentable {
                 quality = preset
                 budget = FrameBudget()
             }
-            let valid = !force && !changed && sampleTime > 0 && target == hz && elapsed >= 2
+            let valid = !force && !changed && sampleTime > 0 && target == hz && elapsed >= interval
             let fps = valid ? Double(rendered - sampleFrames) / elapsed : 0
             budget.observe(fps: fps, target: hz, now: now, minimum: pressure, driving: driving)
             sampleFrames = rendered
@@ -225,10 +249,27 @@ struct GameSceneView: UIViewRepresentable {
         @objc private func tick(_ display: CADisplayLink) {
             guard let view, let world else { return }
             let now = display.timestamp
-            let dt = previousTimestamp > 0 ? now - previousTimestamp : 1.0 / Double(max(1, target))
+            var dt = previousTimestamp > 0 ? now - previousTimestamp : 1.0 / Double(max(1, target))
             previousTimestamp = now
             refreshBudget(view, now: now)
             configureFilm(view, world: world)
+            if activeDrive && !session.isDriveReady {
+                guard let pending = pendingDrive, pending.token == session.resetToken else {
+                    stageFrame(world, in: view, now: now)
+                    return
+                }
+                // Only the main camera's pose pass acknowledges new frames.
+                // Allow a missing/failed custom Metal pass to fall back to
+                // SceneKit instead of permanently locking out the controls.
+                let drawn = world.renderedFrames
+                guard drawn > pending.before || view.technique == nil ||
+                      !world.hasFrameCounter || now - pending.since >= 4 else { return }
+                pendingDrive = nil
+                sampleFrames = drawn
+                sampleTime = now
+                dt = 1.0 / Double(target)
+                session.isDriveReady = true
+            }
             gamepad.poll(session)
             world.advance(dt, session: session)
             // A busy renderer can miss display ticks. Do not queue several

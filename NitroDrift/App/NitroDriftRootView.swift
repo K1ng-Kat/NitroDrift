@@ -31,10 +31,16 @@ struct NitroDriftRootView: View {
                     settings.transition(.opacity)
                 case .events:
                     events.transition(.opacity)
+                case .levels:
+                    StreetSeriesView(session: session) { setMenuPhase(.menu) }
+                        .transition(.opacity)
                 case .leaderboard:
                     leaderboard.transition(.opacity)
                 case .driving:
                     DrivingHUD(session: session)
+                    if !session.isDriveReady && !session.isPaused {
+                        DriveLaunchCover().allowsHitTesting(false)
+                    }
                 }
             }
             .frame(width: size.size.width, height: size.size.height)
@@ -100,7 +106,7 @@ struct NitroDriftRootView: View {
 
             VStack(alignment: .trailing, spacing: 8) {
                 StatPill(symbol: "dollarsign.circle.fill", text: "\(session.cash) CR")
-                StatPill(symbol: "star.fill", text: "LVL \(session.level) • \(session.wins) WINS")
+                DriverProgress(session: session) { setMenuPhase(.levels) }
                 Spacer()
                 Text("ALPHA 0.8")
                     .font(.system(size: 10, weight: .black, design: .monospaced))
@@ -113,132 +119,7 @@ struct NitroDriftRootView: View {
     }
 
     private var garage: some View {
-        HStack(alignment: .top, spacing: 12) {
-            GlassPanel {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 15) {
-                        header("GARAGE")
-
-                        HStack {
-                            Text(session.carStyle.title.uppercased())
-                                .font(.system(size: 23, weight: .black, design: .rounded))
-                            Spacer()
-                            Text("\(session.cash) CR")
-                                .font(.system(size: 13, weight: .black, design: .monospaced))
-                                .foregroundStyle(NitroTheme.cyan)
-                        }
-
-                        Text("YOUR CARS")
-                            .font(.system(size: 11, weight: .heavy))
-                            .tracking(1.5)
-                            .foregroundStyle(.white.opacity(0.60))
-                        ForEach(CarStyle.allCases) { style in
-                            let owned = session.ownedCarStyles.contains(style.rawValue)
-                            NitroButton(title: (style == session.carStyle ? "✓ " : "") + style.title + (owned ? "" : " • \(style.price) CR"),
-                                        symbol: "car.side.fill", highlighted: style == session.carStyle,
-                                        disabled: !owned && session.cash < style.price) {
-                                _ = session.selectOrBuyCar(style)
-                            }
-                        }
-                        Text("CUSTOM PAINT")
-                            .font(.system(size: 11, weight: .heavy))
-                            .tracking(1.5)
-                            .foregroundStyle(.white.opacity(0.60))
-
-                        HStack(spacing: 11) {
-                            ForEach(CarPaint.allCases) { paint in
-                                Button {
-                                    session.setPaint(paint)
-                                } label: {
-                                    Circle()
-                                        .fill(Color(uiColor: paint.color))
-                                        .frame(width: 37, height: 37)
-                                        .frame(width: 48, height: 48)
-                                        .contentShape(Rectangle())
-                                        .overlay {
-                                            Circle()
-                                                .strokeBorder(.white, lineWidth: session.paint == paint ? 3 : 0)
-                                                .padding(-3)
-                                        }
-                                }
-                                .buttonStyle(NitroPressStyle())
-                                .accessibilityLabel(paint.title)
-                            }
-                        }
-
-                        Text(session.paint.title.uppercased())
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .foregroundStyle(NitroTheme.cyan)
-
-                        Divider().overlay(.white.opacity(0.15))
-
-                        upgrade(
-                            title: "ENGINE",
-                            subtitle: "Top speed + acceleration",
-                            level: session.engineLevel,
-                            price: session.enginePrice(),
-                            buy: { session.buyEngine() }
-                        )
-                        upgrade(
-                            title: "HANDLING",
-                            subtitle: "More responsive turning",
-                            level: session.handlingLevel,
-                            price: session.handlingPrice(),
-                            buy: { session.buyHandling() }
-                        )
-
-                        upgrade(title: "BRAKES", subtitle: "Shorter stopping distance",
-                                level: session.brakeLevel, price: session.brakePrice(),
-                                buy: { session.buyBrakes() })
-                        upgrade(title: "NITRO", subtitle: "Longer, stronger boost",
-                                level: session.nitroLevel, price: session.nitroPrice(),
-                                buy: { session.buyNitro() })
-
-                        NitroButton(title: "Drive this car", symbol: "steeringwheel", highlighted: true) {
-                            session.start(.freeRide)
-                        }
-                    }
-                    .padding(2)
-                }
-            }
-            .frame(width: 340)
-            Spacer(minLength: 0)
-            VStack(alignment: .trailing) {
-                Text("YOUR RIDE")
-                    .font(.system(size: 12, weight: .black, design: .monospaced))
-                    .tracking(2)
-                    .foregroundStyle(NitroTheme.cyan)
-                Text("Drag-free 3D rotating preview")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.6))
-                Spacer()
-            }
-        }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 10)
-    }
-
-    private func upgrade(title: String, subtitle: String,
-                         level: Int, price: Int, buy: @escaping () -> Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
-                Spacer()
-                Text("LVL \(level + 1)/6")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(NitroTheme.cyan)
-            }
-            Text(subtitle)
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.67))
-            NitroButton(
-                title: level >= 5 ? "Maxed out" : "Upgrade • \(price) CR",
-                symbol: "arrow.up.circle",
-                disabled: level >= 5 || session.cash < price,
-                action: { _ = buy() }
-            )
-        }
+        GarageView(session: session) { setMenuPhase(.menu) }
     }
 
     private var settings: some View {

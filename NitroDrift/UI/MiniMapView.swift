@@ -1,63 +1,140 @@
 import SwiftUI
 
-/// Local procedural minimap centred on the player's current position.
+/// The small map follows the player. The full view keeps north and the whole
+/// road network fixed while the player and race markers move over it.
 struct MiniMapView: View {
     @ObservedObject var session: GameSession
+    var expanded = false
+
+    private var gate: (Double, Double)? {
+        guard session.mode == .circuit || session.mode == .online,
+              StreetSystems.checkpoints.indices.contains(session.raceCheckpoint) else { return nil }
+        return StreetSystems.checkpoints[session.raceCheckpoint]
+    }
 
     var body: some View {
         Canvas { context, size in
-            let w = size.width
-            let h = size.height
-            let scale = 0.19
-            let center = CGPoint(x: w / 2, y: h / 2)
-
-            func point(_ x: Double, _ z: Double) -> CGPoint {
-                CGPoint(x: center.x + (x - session.playerX) * scale,
-                        y: center.y + (z - session.playerZ) * scale)
-            }
-
+            let focus = CGPoint(x: session.playerX, y: session.playerZ)
+            let map = CityMapGeometry(size: size, focus: expanded ? nil : focus)
+            let car = map.point(session.playerX, session.playerZ)
+            let end = CityMapGeometry.extent
             var streets = Path()
-            for coordinate in stride(from: -450.0, through: 450.0, by: 150) {
-                let a = point(coordinate, -520)
-                let b = point(coordinate, 520)
-                streets.move(to: a); streets.addLine(to: b)
-                let c = point(-520, coordinate)
-                let d = point(520, coordinate)
-                streets.move(to: c); streets.addLine(to: d)
+            for road in CityMapGeometry.roads {
+                streets.move(to: map.point(road, -end))
+                streets.addLine(to: map.point(road, end))
+                streets.move(to: map.point(-end, road))
+                streets.addLine(to: map.point(end, road))
             }
-            context.stroke(streets, with: .color(.gray.opacity(0.55)), lineWidth: 4)
-
-            if (session.mode == .circuit || session.mode == .online),
-               session.raceCheckpoint < StreetSystems.checkpoints.count {
-                let checkpoint = StreetSystems.checkpoints[session.raceCheckpoint]
-                let p = point(checkpoint.0, checkpoint.1)
-                context.fill(Path(ellipseIn: CGRect(x: p.x - 4, y: p.y - 4, width: 8, height: 8)),
-                             with: .color(.orange))
-            }
-
-            if session.mode == .online, let remote = OnlineRacing.shared.remoteState {
-                let p = point(remote.x, remote.z)
-                context.fill(Path(ellipseIn: CGRect(x: p.x - 3, y: p.y - 3, width: 6, height: 6)),
-                             with: .color(.red))
+            if expanded {
+                let origin = map.point(0, 0)
+                var blocks = context
+                blocks.translateBy(x: origin.x, y: origin.y)
+                blocks.scaleBy(x: map.scale, y: map.scale)
+                blocks.fill(Self.lots, with: .color(Color(red: 0.11, green: 0.20, blue: 0.30)))
+                blocks.fill(Self.roofs, with: .color(Color(red: 0.18, green: 0.29, blue: 0.41)))
+                let width = 24 * map.scale
+                context.stroke(streets, with: .color(.black.opacity(0.8)), lineWidth: width + 2)
+                context.stroke(streets, with: .color(Color(red: 0.46, green: 0.61, blue: 0.74)), lineWidth: width)
+                context.stroke(streets, with: .color(.white.opacity(0.55)),
+                               style: StrokeStyle(lineWidth: 0.8, dash: [4, 4]))
+            } else {
+                context.stroke(streets, with: .color(.gray.opacity(0.55)), lineWidth: 4)
             }
 
-            var triangle = Path()
-            triangle.move(to: CGPoint(x: center.x, y: center.y - 8))
-            triangle.addLine(to: CGPoint(x: center.x - 5, y: center.y + 6))
-            triangle.addLine(to: CGPoint(x: center.x + 5, y: center.y + 6))
-            triangle.closeSubpath()
-            let rotated = triangle.applying(CGAffineTransform(translationX: -center.x, y: -center.y)
-                .rotated(by: CGFloat(session.playerHeading))
-                .translatedBy(x: center.x, y: center.y))
-            context.fill(rotated, with: .color(NitroTheme.cyan))
-            context.stroke(rotated, with: .color(.white), lineWidth: 1)
+            let goal = gate.map { map.point($0.0, $0.1) }
+            let rival = session.mode == .online ? OnlineRacing.shared.remoteState.map { map.point($0.x, $0.z) } : nil
+            if expanded {
+                let markers = [Optional(car), goal, rival].compactMap { $0 }
+                drawDistricts(in: &context, map: map, avoiding: markers)
+            }
+
+            func circle(_ p: CGPoint, _ radius: CGFloat) -> Path {
+                Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius))
+            }
+            if let goal {
+                let pin = circle(goal, expanded ? 7 : 4)
+                context.fill(pin, with: .color(.orange))
+                if expanded { context.stroke(pin, with: .color(.white), lineWidth: 2) }
+            }
+            if let rival {
+                let pin = circle(rival, expanded ? 5 : 3)
+                context.fill(pin, with: .color(.red))
+                if expanded { context.stroke(pin, with: .color(.white), lineWidth: 1.5) }
+            }
+            let radius: Double = expanded ? min(16, max(10.5, map.scale * 35)) : 8
+            if expanded {
+                let ring = circle(car, radius * 1.45)
+                context.fill(ring, with: .color(.black.opacity(0.78)))
+                context.stroke(ring, with: .color(NitroTheme.cyan.opacity(0.95)), lineWidth: 1.5)
+            }
+            var arrow = Path()
+            arrow.addLines(map.arrow(at: car, heading: session.playerHeading, radius: radius))
+            arrow.closeSubpath()
+            context.fill(arrow, with: .color(NitroTheme.cyan))
+            context.stroke(arrow, with: .color(.white), style: StrokeStyle(lineWidth: expanded ? 1.8 : 1, lineJoin: .round))
         }
-        .background(.black.opacity(0.70))
-        .clipShape(RoundedRectangle(cornerRadius: 13))
-        .overlay {
-            RoundedRectangle(cornerRadius: 13)
-                .strokeBorder(NitroTheme.cyan.opacity(0.32), lineWidth: 1)
+    }
+
+    // A schematic of the four perimeter rows and four tower footprints per
+    // block, built once in metres instead of generating a second 3D city.
+    private static let lots: Path = {
+        var path = Path()
+        for x in CityMapGeometry.roads.dropLast() {
+            for z in CityMapGeometry.roads.dropLast() {
+                path.addRoundedRect(in: CGRect(x: x + 15, y: z + 15, width: 120, height: 120),
+                                    cornerSize: CGSize(width: 8, height: 8))
+            }
         }
-        .accessibilityLabel("Minimap; district \(session.district)")
+        return path
+    }()
+
+    private static let roofs: Path = {
+        var path = Path()
+        for x in CityMapGeometry.roads.dropLast() {
+            for z in CityMapGeometry.roads.dropLast() {
+                for u in [57.0, 93.0] {
+                    for v in [57.0, 93.0] {
+                        path.addRect(CGRect(x: x + u - 13, y: z + v - 13, width: 26, height: 26))
+                    }
+                }
+                for i in 0..<5 {
+                    let a = 20 + Double(i) * 19
+                    path.addRect(CGRect(x: x + a, y: z + 20, width: 16, height: 15))
+                    path.addRect(CGRect(x: x + 134 - a, y: z + 115, width: 16, height: 15))
+                    path.addRect(CGRect(x: x + 20, y: z + 134 - a, width: 15, height: 16))
+                    path.addRect(CGRect(x: x + 115, y: z + a, width: 15, height: 16))
+                }
+            }
+        }
+        return path
+    }()
+
+    private func drawDistricts(in context: inout GraphicsContext, map: CityMapGeometry, avoiding markers: [CGPoint]) {
+        let current = CityDistrict.at(x: session.playerX, z: session.playerZ)
+        let fontSize = min(15, max(8, map.scale * 30))
+        for district in CityDistrict.allCases {
+            let location: (Double, Double)
+            switch district {
+            case .midtown: location = (0, -225)
+            case .downtown: location = (0, 225)
+            case .westEnd: location = (-300, -75)
+            case .skylineEast: location = (300, -225)
+            case .port: location = (300, 225)
+            }
+            let selected = district == current
+            let label = context.resolve(Text(district.rawValue)
+                .font(.system(size: fontSize, weight: .black, design: .rounded))
+                .foregroundColor(selected ? NitroTheme.cyan : .white))
+            let size = label.measure(in: CGSize(width: 200, height: 40))
+            let p = map.point(location.0, location.1)
+            let rect = CGRect(x: p.x - size.width / 2 - 4, y: p.y - size.height / 2 - 2,
+                              width: size.width + 8, height: size.height + 4)
+            // The current district also appears beside the map. Give moving
+            // markers priority whenever a street runs beneath a name.
+            let margin = max(14, map.scale * 48)
+            guard !markers.contains(where: { rect.insetBy(dx: -margin, dy: -margin).contains($0) }) else { continue }
+            context.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(.black.opacity(0.82)))
+            context.draw(label, at: p)
+        }
     }
 }

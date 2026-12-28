@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-enum GamePhase { case menu, driving, garage, settings, events, leaderboard }
+enum GamePhase { case menu, driving, garage, settings, events, levels, leaderboard }
 
 enum StreetTimeOfDay: String, CaseIterable, Identifiable {
     case sunset = "Golden Hour"
@@ -29,6 +29,7 @@ enum GraphicsQuality: String, CaseIterable, Identifiable {
 }
 enum DriveMode: String, CaseIterable {
     case freeRide = "Free Ride"
+    case series = "Street Series"
     case sprint = "Sprint"
     case circuit = "Circuit"
     case pursuit = "Hot Pursuit"
@@ -37,6 +38,7 @@ enum DriveMode: String, CaseIterable {
 
 enum CarPaint: String, CaseIterable, Identifiable {
     case electricBlue, inferno, pearl, venom, midnight, violet
+    case sunburst, amber, magenta, turquoise, steel, emerald
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -46,6 +48,12 @@ enum CarPaint: String, CaseIterable, Identifiable {
         case .venom: return "Venom Green"
         case .midnight: return "Stealth Black"
         case .violet: return "Neon Violet"
+        case .sunburst: return "Sunburst Yellow"
+        case .amber: return "Molten Orange"
+        case .magenta: return "Hot Magenta"
+        case .turquoise: return "Lagoon Blue"
+        case .steel: return "Titanium Silver"
+        case .emerald: return "Emerald Green"
         }
     }
     var color: UIColor {
@@ -56,6 +64,12 @@ enum CarPaint: String, CaseIterable, Identifiable {
         case .venom: return UIColor(red: 0.22, green: 0.92, blue: 0.45, alpha: 1)
         case .midnight: return UIColor(red: 0.08, green: 0.10, blue: 0.15, alpha: 1)
         case .violet: return UIColor(red: 0.63, green: 0.27, blue: 0.98, alpha: 1)
+        case .sunburst: return UIColor(red: 1, green: 0.87, blue: 0.03, alpha: 1)
+        case .amber: return UIColor(red: 1, green: 0.39, blue: 0.04, alpha: 1)
+        case .magenta: return UIColor(red: 0.99, green: 0.09, blue: 0.56, alpha: 1)
+        case .turquoise: return UIColor(red: 0.04, green: 0.88, blue: 0.95, alpha: 1)
+        case .steel: return UIColor(red: 0.54, green: 0.61, blue: 0.7, alpha: 1)
+        case .emerald: return UIColor(red: 0.01, green: 0.53, blue: 0.34, alpha: 1)
         }
     }
 }
@@ -103,6 +117,25 @@ struct RaceResult: Identifiable {
 
 final class GameSession: ObservableObject {
     @Published var phase: GamePhase = .menu
+    @Published var isDriveReady = false
+    @Published private(set) var currentLevel = StreetLevel.all[0]
+    @Published private(set) var bestTimes: [String: Double]
+    private var freeRideMeters = 0.0
+    static let repPerRank = 400
+
+    var levelScore: Int {
+        currentLevel.progress(meters: sprintDistance, speed: speedKPH, drift: driftScore)
+    }
+
+    func unlocked(_ stage: StreetLevel) -> Bool {
+        stage.id == 1 || bestTimes[String(stage.id - 1)] != nil
+    }
+
+    func startLevel(_ stage: StreetLevel) {
+        guard unlocked(stage) else { return }
+        currentLevel = stage
+        start(.series)
+    }
     @Published var mode: DriveMode = .freeRide
     @Published var speedKPH = 0
     @Published var gear = 1
@@ -126,6 +159,7 @@ final class GameSession: ObservableObject {
     @Published var ownedCarStyles: Set<Int>
     @Published var cameraMode = 0
     @Published var isPaused = false
+    @Published private(set) var isMapOpen = false
     @Published var sprintTime = 90.0
     @Published var sprintDistance = 0.0
     @Published var bestSprintDistance: Int
@@ -163,6 +197,7 @@ final class GameSession: ObservableObject {
 
     init() {
         let s = UserDefaults.standard
+        bestTimes = s.dictionary(forKey: "streetLevelTimes") as? [String: Double] ?? [:]
         highFrameRateEnabled = s.bool(forKey: "highFrameRateEnabled")
         timeOfDay = StreetTimeOfDay(rawValue: s.string(forKey: "streetTimeOfDay") ?? "") ?? .night
         weather = StreetWeatherMode(rawValue: s.string(forKey: "streetWeather") ?? "") ?? .dry
@@ -174,8 +209,10 @@ final class GameSession: ObservableObject {
         brakeLevel = s.integer(forKey: "brakeLevel")
         nitroLevel = s.integer(forKey: "nitroLevel")
         bestSprintDistance = s.integer(forKey: "bestSprintDistance")
-        paint = CarPaint(rawValue: s.string(forKey: "paint") ?? "") ?? .electricBlue
-        carStyle = CarStyle(rawValue: s.integer(forKey: "carStyle")) ?? .street
+        let selected = CarStyle(rawValue: s.integer(forKey: "carStyle")) ?? .street
+        carStyle = selected
+        let saved = s.string(forKey: "paint.\(selected.rawValue)") ?? s.string(forKey: "paint")
+        paint = CarPaint(rawValue: saved ?? "") ?? .electricBlue
         ownedCarStyles = Set((s.array(forKey: "ownedCars") as? [Int] ?? [0]) + [0])
         hapticsEnabled = s.object(forKey: "haptics") as? Bool ?? true
         soundEnabled = s.object(forKey: "soundEnabled") as? Bool ?? true
@@ -189,8 +226,11 @@ final class GameSession: ObservableObject {
     }
 
     func start(_ selection: DriveMode) {
+        resetMap()
+        isDriveReady = false
         mode = selection
         sprintTime = (selection == .circuit || selection == .online) ? 180 : selection == .pursuit ? 75 : 90
+        if selection == .series { sprintTime = Double(currentLevel.seconds) }
         sprintDistance = 0
         raceElapsed = 0
         speedKPH = 0
@@ -226,8 +266,9 @@ final class GameSession: ObservableObject {
 
     func completeEvent(won: Bool, distance: Int, title: String, reward: Int) {
         guard phase == .driving && raceResult == nil else { return }
-        let total = max(0, reward)
-        earn(total, reputation: won ? 140 : 35)
+        let previousCash = cash
+        earn(max(0, reward), reputation: won ? 140 : 35)
+        let total = cash - previousCash
         if won {
             wins += 1
             store.set(wins, forKey: "wins")
@@ -236,6 +277,7 @@ final class GameSession: ObservableObject {
             bestCircuitTime = raceElapsed
             store.set(bestCircuitTime, forKey: "bestCircuitTime")
         }
+        isMapOpen = false
         raceResult = RaceResult(won: won, distance: distance, reward: total, title: title)
         if mode == .online && won { OnlineRacing.shared.sendFinish(checkpoint: raceCheckpointTotal) }
         input.clear()
@@ -247,8 +289,31 @@ final class GameSession: ObservableObject {
     func updateSprint(delta: TimeInterval, meters: Double) {
         guard phase == .driving && !isPaused && raceResult == nil else { return }
         raceElapsed += delta
-        if mode == .freeRide { return }
+        if mode == .freeRide {
+            freeRideMeters += max(0, meters)
+            if freeRideMeters >= 500 {
+                freeRideMeters -= 500
+                earn(100, reputation: 50)
+            }
+            return
+        }
         sprintTime = max(0, sprintTime - delta)
+        if mode == .series {
+            if currentLevel.goal == .distance { sprintDistance += max(0, meters) }
+            let score = levelScore
+            let won = score >= currentLevel.target
+            if won || sprintTime <= 0 {
+                let key = String(currentLevel.id)
+                if won && raceElapsed < (bestTimes[key] ?? .infinity) {
+                    bestTimes[key] = raceElapsed
+                    store.set(bestTimes, forKey: "streetLevelTimes")
+                }
+                completeEvent(won: won, distance: score,
+                              title: won ? "LEVEL \(currentLevel.id) CLEAR" : "TIME’S UP",
+                              reward: won ? currentLevel.reward : 0)
+            }
+            return
+        }
         if mode == .sprint {
             sprintDistance += max(0, meters)
             if sprintDistance >= sprintGoal || sprintTime <= 0 { finishSprint() }
@@ -263,10 +328,12 @@ final class GameSession: ObservableObject {
 
     func earn(_ amount: Int, reputation gainedRep: Int = 0) {
         guard amount > 0 || gainedRep > 0 else { return }
-        cash += amount
-        cashEarned += amount
         reputation += gainedRep
-        level = max(1, 1 + reputation / 400)
+        let next = max(level, 1 + reputation / Self.repPerRank)
+        let payout = amount + (next - level) * 500
+        cash += payout
+        cashEarned += payout
+        level = next
         store.set(cash, forKey: "cash")
         store.set(reputation, forKey: "reputation")
         store.set(level, forKey: "level")
@@ -279,7 +346,9 @@ final class GameSession: ObservableObject {
     }
 
     func setPaint(_ selection: CarPaint) {
-        paint = selection; store.set(selection.rawValue, forKey: "paint"); feedback(.light)
+        paint = selection
+        store.set(selection.rawValue, forKey: "paint.\(carStyle.rawValue)")
+        feedback(.light)
     }
 
     @discardableResult
@@ -292,6 +361,8 @@ final class GameSession: ObservableObject {
             store.set(Array(ownedCarStyles), forKey: "ownedCars")
         }
         carStyle = style
+        let saved = store.string(forKey: "paint.\(style.rawValue)") ?? store.string(forKey: "paint")
+        paint = CarPaint(rawValue: saved ?? "") ?? .electricBlue
         store.set(style.rawValue, forKey: "carStyle")
         feedback(.medium)
         resetToken += 1
@@ -335,12 +406,27 @@ final class GameSession: ObservableObject {
         return true
     }
 
+    func setMapOpen(_ open: Bool) {
+        guard !open || (phase == .driving && !isPaused && raceResult == nil) else { return }
+        isMapOpen = open
+    }
+
+    private func resetMap() {
+        isMapOpen = false
+        playerX = 0
+        playerZ = 35
+        playerHeading = 0
+        district = CityDistrict.at(x: playerX, z: playerZ).rawValue
+    }
+
     func togglePause() {
         guard phase == .driving && raceResult == nil else { return }
+        isMapOpen = false
         isPaused.toggle(); input.clear()
     }
 
     func goToMenu() {
+        isMapOpen = false
         input.clear()
         isPaused = false
         raceResult = nil
@@ -349,6 +435,7 @@ final class GameSession: ObservableObject {
     }
 
     func resetCar() {
+        resetMap()
         resetToken += 1; input.clear(); speedKPH = 0; gear = 1
         feedback(.light)
     }
