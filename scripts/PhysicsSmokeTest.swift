@@ -111,6 +111,61 @@ struct PhysicsSmoke {
             precondition(frame.speed.isFinite && frame.slipAngle.isFinite,
                          "Analog handbrake physics must be finite")
         }
+        // Hold the accelerator throughout. Previously a 100 ms steering
+        // tap could keep the car turning for seconds on wet pavement.
+        for hz in [90, 100, 120] {
+            for grip in [0.73, 1.0] {
+                for speed in [6.0, 20, 45, 60] {
+                    for direction in [-1.0, 1.0] {
+                        var driver = gas
+                        driver.left = direction < 0
+                        driver.right = direction > 0
+                        var vehicle = CarDynamics()
+                        vehicle.speed = speed
+                        vehicle.gear = 1 + Int(speed / 16)
+                        func drive(_ frames: Int) {
+                            for _ in 0..<frames {
+                                _ = vehicle.step(dt: 1 / Double(hz), input: driver,
+                                                 engine: 0, handling: 0, brakes: 0,
+                                                 carTier: 0, assist: true, boosting: false,
+                                                 surfaceGrip: grip)
+                            }
+                        }
+                        drive(hz / 10)
+                        driver = gas
+                        drive(3 * hz / 10)
+                        let settled = vehicle.heading
+                        drive(17 * hz / 10)
+                        precondition((0.004...0.060).contains(vehicle.heading * direction),
+                                     "A short steering tap must produce a small correction")
+                        precondition(abs(vehicle.heading - settled) < 0.002,
+                                     "Car kept turning after release under throttle")
+                        // Holding the stick should still turn decisively.
+                        driver.analogSteering = direction
+                        drive(hz)
+                        precondition((vehicle.heading - settled) * direction > 0.075)
+                        driver.analogSteering = -direction
+                        drive(hz / 4)
+                        precondition(vehicle.yawRate * direction < 0, "Countersteer too slow")
+                    }
+                }
+            }
+        }
+        var sliding = CarDynamics()
+        sliding.speed = 20
+        var drift = gas
+        drift.handbrake = true
+        drift.right = true
+        var peakSlip = 0.0
+        for _ in 0..<120 {
+            let f = sliding.step(dt: dt, input: drift, engine: 0, handling: 0,
+                                 brakes: 0, carTier: 0, assist: true, boosting: false,
+                                 surfaceGrip: 0.73)
+            peakSlip = max(peakSlip, abs(f.slipAngle))
+        }
+        precondition(peakSlip > 0.075, "Steering assist suppressed an intentional drift")
+        print("PASS: assisted steering taps, release under throttle, countersteer and drift")
+
         // Wall contacts must stay on the road and preserve a legal exit.
         func streetStep(_ c: inout CarDynamics, _ input: DriverInput, wet: Bool = false) -> CarDynamics.Frame {
             let f = c.step(dt: dt, input: input, engine: 0, handling: 0, brakes: 0,

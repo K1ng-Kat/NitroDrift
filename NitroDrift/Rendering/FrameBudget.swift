@@ -1,0 +1,49 @@
+import Foundation
+
+/// Feedback comes from completed scene draws, not the display's requested Hz.
+/// Only change the 3D drawable size. SwiftUI and touch coordinates stay native.
+struct FrameBudget {
+    private(set) var level = 0
+    private var slowWindows = 0
+    private var fastWindows = 0
+    private var nextRise = 0.0
+
+    var multiplier: Double { [1.0, 0.89, 0.79, 0.70][level] }
+
+    mutating func observe(fps: Double, target: Int, now: Double, minimum: Int, driving: Bool) {
+        let floor = min(3, max(0, minimum))
+        if level < floor {
+            level = floor
+            slowWindows = 0
+            fastWindows = 0
+            nextRise = now + 18
+            return
+        }
+        // Menus, app switches and pauses aren't GPU benchmarks.
+        guard driving, fps > 0 else {
+            slowWindows = 0
+            fastWindows = 0
+            return
+        }
+        let ratio = fps / Double(target)
+        slowWindows = ratio < 0.88 ? slowWindows + 1 : 0
+        fastWindows = ratio > 0.97 ? fastWindows + 1 : 0
+        if level < 3 && (slowWindows >= 2 || ratio < 0.63) {
+            level += 1
+            slowWindows = 0
+            nextRise = now + 24
+        } else if level > floor && fastWindows >= 8 && now >= nextRise {
+            level -= 1
+            fastWindows = 0
+            nextRise = now + 18
+        }
+    }
+
+    func scale(width: Double, height: Double, native: Double, pixels: Double) -> Double {
+        let area = width * height
+        guard area > 0 else { return native }
+        let cap = min(native, sqrt(pixels / area))
+        // Quantize to keep fractional layout changes from reallocating targets.
+        return min(native, max(min(1.0, cap), (cap * multiplier * 64).rounded(.down) / 64))
+    }
+}

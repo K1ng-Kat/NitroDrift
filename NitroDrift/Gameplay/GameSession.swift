@@ -143,7 +143,8 @@ final class GameSession: ObservableObject {
     @Published var level: Int
     @Published var wins: Int
     @Published var bestCircuitTime: Double
-    @Published var raceElapsed = 0.0
+    // Race timing stays at simulation frequency without invalidating the entire HUD.
+    var raceElapsed = 0.0
     @Published var damage = 0.0
     @Published var policeNearby = false
     @Published var playerX = 0.0

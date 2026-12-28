@@ -2,126 +2,269 @@ import SwiftUI
 import UIKit
 import SceneKit
 
-/// Hosts the native 3D scene. CADisplayLink runs simulation on the main thread,
-/// which also owns the SwiftUI HUD and mutable GameSession state.
+/// Scene creation and preparation overlap the menu. The main thread owns
+/// session changes, input and simulation after the detached world is ready.
 struct GameSceneView: UIViewRepresentable {
-    @ObservedObject var session: GameSession
+    let session: GameSession
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(session: session)
-    }
+    func makeCoordinator() -> Coordinator { Coordinator(session: session) }
 
     func makeUIView(context: Context) -> SCNView {
         let view = SCNView(frame: .zero)
-        view.scene = context.coordinator.world.scene
-        view.pointOfView = context.coordinator.world.pointOfView
         view.backgroundColor = UIColor(red: 0.01, green: 0.02, blue: 0.04, alpha: 1)
         view.autoenablesDefaultLighting = false
         view.allowsCameraControl = false
-        view.antialiasingMode = session.graphicsQuality == .balanced ? .multisampling2X : .multisampling4X
-        view.preferredFramesPerSecond = 60
-        view.rendersContinuously = true
-        view.isJitteringEnabled = session.graphicsQuality == .ultra
-        view.isPlaying = true
-        context.coordinator.view = view
-        context.coordinator.start()
+        view.isJitteringEnabled = false
+        context.coordinator.load(into: view)
         return view
     }
 
-    func updateUIView(_ uiView: SCNView, context: Context) {
-        // HUD state updates frequently: don't reset the renderer AA mode
-        // unless the player actually changed the graphics preset.
-        let desired: SCNAntialiasingMode = session.graphicsQuality == .balanced
-            ? .multisampling2X : .multisampling4X
-        if uiView.antialiasingMode != desired {
-            uiView.antialiasingMode = desired
-        }
-        uiView.isJitteringEnabled = session.graphicsQuality == .ultra
-        context.coordinator.configureFilm(uiView)
-    }
+    func updateUIView(_ view: SCNView, context: Context) {}
 
-    static func dismantleUIView(_ uiView: SCNView, coordinator: Coordinator) {
+    static func dismantleUIView(_ view: SCNView, coordinator: Coordinator) {
         coordinator.stop()
-        coordinator.roadReference.removeFromParentNode()
-        uiView.technique = nil
-        uiView.isPlaying = false
+        view.delegate = nil
+        view.isPlaying = false
+        view.rendersContinuously = false
+        view.technique = nil
+        view.scene = nil
     }
 
     final class Coordinator: NSObject {
         let session: GameSession
-        let world = DrivingWorld()
         private let gamepad = RacingGamepad()
-        weak var view: SCNView?
-        lazy var roadReference = ScreenSpaceWater.referenceGrid()
-        private var nightAir = false
+        private var world: DrivingWorld?
+        private weak var view: SCNView?
+        private var roadReference: SCNNode?
+        private var configuredNight: Bool?
         private var refractionActive = false
         private var displayLink: CADisplayLink?
         private var previousTimestamp: CFTimeInterval = 0
+        private var previousMirror: CFTimeInterval = 0
+        private var lastAuxiliaryFrame = -1
+        private var lastAuxiliaryTime: CFTimeInterval = 0
+        private var sampleTime: CFTimeInterval = 0
+        private var sampleFrames = 0
+        private var target = 0
+        private var activeDrive = false
+        private var pressure = 0
+        private var lowPower = false
+        private var quality: GraphicsQuality?
+        private var viewport = CGSize.zero
+        private var budget = FrameBudget()
+        let frames = RenderCount()
 
-        func configureFilm(_ view: SCNView) {
+        init(session: GameSession) { self.session = session }
+
+        func load(into view: SCNView) {
+            self.view = view
+            let style = session.carStyle
+            let paint = session.paint
+            let time = session.timeOfDay
+            let preset = session.graphicsQuality
+            let weather = session.weather
+            InstancedMesh.prewarm()
+            AudioDirector.shared.prepare()
+            // No view, input, observed session or live nodes cross this boundary.
+            DispatchQueue.global(qos: .userInitiated).async { [weak self, weak view] in
+                let built = autoreleasepool {
+                    DrivingWorld(style: style, paint: paint, time: time, quality: preset, weather: weather)
+                }
+                SCNTransaction.flush()
+                DispatchQueue.main.async { [weak self, weak view] in
+                    guard let self, let view, self.view === view else { return }
+                    self.refreshBudget(view, now: CACurrentMediaTime(), force: true)
+                    self.configureFilm(view, world: built)
+                    // Allocate the final wet material bindings before preparation
+                    // so the dry variant isn't compiled first on a rainy launch.
+                    if weather == .rain, let queue = view.commandQueue {
+                        built.prepareRoad(pixels: self.pixelSize(view), queue: queue)
+                    }
+                    view.prepare([built.scene]) { [weak self, weak view] _ in
+                        DispatchQueue.main.async { [weak self, weak view] in
+                            guard let self, let view, self.view === view else { return }
+                            self.attach(built, to: view)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func attach(_ world: DrivingWorld, to view: SCNView) {
+            self.world = world
+            configureFilm(view, world: world)
+            world.advance(0, session: session)
+            if session.weather == .rain, let queue = view.commandQueue {
+                world.uploadVehicleLights(queue: queue)
+                world.reflectRoad(from: world.pointOfView, pixels: pixelSize(view), queue: queue)
+            }
+            view.pointOfView = world.pointOfView
+            view.scene = world.scene
+            view.delegate = frames
+            view.isPlaying = true
+            view.rendersContinuously = true
+            start()
+        }
+
+        private func configureFilm(_ view: SCNView, world: DrivingWorld) {
             let useRefraction = session.graphicsQuality == .ultra
-                && session.weather == .rain
-                && session.screenRefractionEnabled
+                && session.weather == .rain && session.screenRefractionEnabled
             let night = session.timeOfDay == .night
-            // Follow system capture without starting a recorder or touching
-            // the HUD. Check on display ticks as capture can start mid-race.
             let captured: Bool
             if #available(iOS 18.4, *) {
                 captured = view.traitCollection.sceneCaptureState == .active
             } else {
                 captured = view.window?.screen.isCaptured ?? false
             }
-            guard view.technique == nil || nightAir != night || refractionActive != useRefraction ||
+            guard configuredNight != night || refractionActive != useRefraction ||
                     world.film.recording != captured else { return }
             world.film.recording = captured
             view.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: useRefraction,
                                                             recording: captured)
-            nightAir = night
-            if refractionActive { roadReference.removeFromParentNode() }
-            refractionActive = useRefraction && view.technique != nil
-            if refractionActive { world.scene.rootNode.addChildNode(roadReference) }
+            configuredNight = night
+            roadReference?.removeFromParentNode()
+            refractionActive = useRefraction
+            if refractionActive && view.technique != nil {
+                let grid = roadReference ?? ScreenSpaceWater.referenceGrid()
+                roadReference = grid
+                world.scene.rootNode.addChildNode(grid)
+            }
         }
 
-        init(session: GameSession) {
-            self.session = session
-        }
-
-        func start() {
+        private func start() {
             guard displayLink == nil else { return }
             let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
-            link.add(to: .main, forMode: .common)
             displayLink = link
+            if let view { refreshBudget(view, now: CACurrentMediaTime(), force: true) }
+            link.add(to: .main, forMode: .common)
+            NotificationCenter.default.addObserver(self, selector: #selector(suspend),
+                name: UIApplication.willResignActiveNotification, object: nil)
+            NotificationCenter.default.addObserver(self, selector: #selector(resume),
+                name: UIApplication.didBecomeActiveNotification, object: nil)
+            if UIApplication.shared.applicationState != .active { suspend() }
+        }
+
+        @objc private func suspend() {
+            displayLink?.isPaused = true
+            previousTimestamp = 0
+            view?.isPlaying = false
+            view?.rendersContinuously = false
+            session.input.clear()
+        }
+
+        @objc private func resume() {
+            previousTimestamp = 0
+            sampleTime = 0
+            view?.isPlaying = true
+            view?.rendersContinuously = true
+            displayLink?.isPaused = false
         }
 
         func stop() {
+            NotificationCenter.default.removeObserver(self)
             displayLink?.invalidate()
             displayLink = nil
+            roadReference?.removeFromParentNode()
+            world = nil
+            view = nil
+        }
+
+        private func pixelSize(_ view: SCNView) -> CGSize {
+            let scale = view.contentScaleFactor
+            return CGSize(width: (view.bounds.width * scale).rounded(),
+                          height: (view.bounds.height * scale).rounded())
+        }
+
+        private func refreshBudget(_ view: SCNView, now: Double, force: Bool = false) {
+            let driving = session.phase == .driving && !session.isPaused
+            let preset = session.graphicsQuality
+            let elapsed = now - sampleTime
+            let changed = quality != preset || viewport != view.bounds.size || activeDrive != driving
+            guard force || changed || elapsed >= 2 || sampleTime == 0 else { return }
+            let rendered = frames.total
+            let process = ProcessInfo.processInfo
+            let thermal = process.thermalState
+            lowPower = process.isLowPowerModeEnabled
+            pressure = thermal == .critical ? 3 : thermal == .serious ? 2 : lowPower ? 1 : 0
+            let hz = driving ? (pressure >= 2 || lowPower ? 30 : 60) : (session.isPaused ? 20 : 30)
+            if preset != quality {
+                // The film pass already filters edges. Avoid a second 4x resolve.
+                view.antialiasingMode = preset == .balanced ? .none : .multisampling2X
+                quality = preset
+                budget = FrameBudget()
+            }
+            let valid = !force && !changed && sampleTime > 0 && target == hz && elapsed >= 2
+            let fps = valid ? Double(rendered - sampleFrames) / elapsed : 0
+            budget.observe(fps: fps, target: hz, now: now, minimum: pressure, driving: driving)
+            sampleFrames = rendered
+            sampleTime = now
+            activeDrive = driving
+            viewport = view.bounds.size
+            target = hz
+            if view.preferredFramesPerSecond != hz { view.preferredFramesPerSecond = hz }
+            if displayLink?.preferredFramesPerSecond != hz { displayLink?.preferredFramesPerSecond = hz }
+            let native = view.window?.screen.scale ?? view.traitCollection.displayScale
+            let pixels: Double = preset == .ultra ? 2_200_000 : preset == .cinematic ? 1_600_000 : 1_080_000
+            let scale = budget.scale(width: Double(viewport.width), height: Double(viewport.height),
+                                     native: Double(native), pixels: pixels)
+            if scale > 0 && abs(view.contentScaleFactor - CGFloat(scale)) > 0.001 {
+                view.contentScaleFactor = CGFloat(scale)
+            }
         }
 
         @objc private func tick(_ display: CADisplayLink) {
-            let dt = previousTimestamp > 0 ? display.timestamp - previousTimestamp : 1.0 / 60.0
-            previousTimestamp = display.timestamp
-            if let view { configureFilm(view) }
+            guard let view, let world else { return }
+            let now = display.timestamp
+            let dt = previousTimestamp > 0 ? now - previousTimestamp : 1.0 / Double(max(1, target))
+            previousTimestamp = now
+            refreshBudget(view, now: now)
+            configureFilm(view, world: world)
             gamepad.poll(session)
             world.advance(dt, session: session)
-            if session.timeOfDay == .night, let queue = view?.commandQueue {
-                world.uploadVehicleLights(queue: queue)
-            }
-            if session.weather == .rain || world.film.recording, let view, let queue = view.commandQueue {
-                let scale = view.contentScaleFactor
-                let pixels = CGSize(width: (view.bounds.width * scale).rounded(),
-                                    height: (view.bounds.height * scale).rounded())
-                world.reflectRoad(from: world.pointOfView, pixels: pixels, queue: queue)
+            // A busy renderer can miss display ticks. Do not queue several
+            // mirrors or recording pairs for one displayed image.
+            let drawn = frames.total
+            if drawn != lastAuxiliaryFrame || now - lastAuxiliaryTime >= 0.10,
+               let queue = view.commandQueue {
+                lastAuxiliaryFrame = drawn
+                lastAuxiliaryTime = now
+                if session.timeOfDay == .night { world.uploadVehicleLights(queue: queue) }
+                let pixels = pixelSize(view)
+                if session.weather == .rain {
+                    let moving = activeDrive && (session.speedKPH > 1 || abs(session.input.analogSteering) > 0.05
+                        || session.input.left || session.input.right)
+                    if moving || now - previousMirror >= 1.0 / 16 {
+                        world.reflectRoad(from: world.pointOfView, pixels: pixels, queue: queue)
+                        previousMirror = now
+                    }
+                } else { previousMirror = 0 }
                 if world.film.recording { world.renderExposure(pixels: pixels, queue: queue) }
             }
             AudioDirector.shared.update(speed: session.speedKPH, rpm: session.engineRPM, boosting: session.input.nitro,
-                                        running: session.phase == .driving && !session.isPaused,
-                                        soundEnabled: session.soundEnabled,
+                                        running: activeDrive, soundEnabled: session.soundEnabled,
                                         musicEnabled: session.musicEnabled)
         }
 
-        deinit {
-            displayLink?.invalidate()
-        }
+        deinit { displayLink?.invalidate() }
+    }
+}
+
+/// SceneKit may call back on its renderer thread. Publish only a counter,
+/// never observable UI or simulation state.
+final class RenderCount: NSObject, SCNSceneRendererDelegate {
+    private let lock = NSLock()
+    private var count = 0
+    private var lastTime = -Double.infinity
+
+    var total: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
+
+    func renderer(_ renderer: SCNSceneRenderer, didRenderScene scene: SCNScene, atTime time: TimeInterval) {
+        lock.lock()
+        if time != lastTime { count += 1; lastTime = time }
+        lock.unlock()
     }
 }

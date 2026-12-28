@@ -11,12 +11,73 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         var normal: SIMD3<Float>
     }
 
-    private struct Block {
-        let center: SIMD2<Float>
-        let parts: MTLBuffer
-        let boxes: Int
+    // Keep a row of storefronts separate from the high-rise core. A long
+    // straight road rarely sees all four rows of any nearby block.
+    private struct Section {
+        let center: SIMD3<Float>
+        let extent: SIMD3<Float>
+        let offset: Int
+        let count: Int
         let details: Int
-        let cylinders: Int
+        let round: Bool
+    }
+
+    private struct PreparedCity {
+        let device: MTLDevice
+        let library: MTLLibrary
+        let signs: MTLTexture
+        let fixtures: MTLTexture?
+        let instances: MTLBuffer
+        let sections: [Section]
+        let vertices: MTLBuffer
+        let indices: MTLBuffer
+        let boxCount: Int
+        let cylinderCount: Int
+
+        init?(buildings: Bool) {
+            guard let gpu = MTLCreateSystemDefaultDevice(),
+                  let shaders = gpu.makeDefaultLibrary(),
+                  let labels = InstancedMesh.signAtlas(gpu) else { return nil }
+            device = gpu
+            library = shaders
+            signs = labels
+            var geometry = Geometry()
+            geometry.appendPrism(sides: 4)
+            boxCount = geometry.indices.count
+            geometry.appendPrism(sides: 12)
+            cylinderCount = geometry.indices.count - boxCount
+            guard let mesh = InstancedMesh.buffer(geometry.vertices, on: gpu),
+                  let order = InstancedMesh.buffer(geometry.indices, on: gpu) else { return nil }
+            vertices = mesh
+            indices = order
+
+            var grid = LightGrid()
+            var data = CityBatch()
+            for x in stride(from: -375, through: 375, by: 150) {
+                for z in stride(from: -375, through: 375, by: 150) {
+                    let kit = CityArchitecture(x: x, z: z, buildings: buildings)
+                    let center = SIMD2(Float(x), Float(z))
+                    grid.add(kit.boxes, block: center)
+                    data.add(kit, at: center)
+                }
+            }
+            guard let parts = InstancedMesh.buffer(data.parts, on: gpu) else { return nil }
+            instances = parts
+            sections = data.sections
+            fixtures = NightLighting.makeFixtures(device: gpu, grid: grid)
+        }
+    }
+
+    // Swift's once-only initialization is the handoff between the launch
+    // worker and any world requesting the same immutable buffers. Scene nodes,
+    // exposure textures, moving lights and camera state remain world-local.
+    private static let generated = PreparedCity(buildings: true)
+    private static let streetsOnly = PreparedCity(buildings: false)
+
+    static func prewarm() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            autoreleasepool { _ = generated }
+        }
     }
 
     private struct Frame {
@@ -31,7 +92,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
 
     private struct Pass: Hashable {
         let batch: Batch
-        let colors: [MTLPixelFormat]
+        let colors: SIMD8<UInt32>
         let depth: MTLPixelFormat
         let stencil: MTLPixelFormat
         let samples: Int
@@ -46,27 +107,19 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     private let volumeDepth: MTLDepthStencilState
     private let rainDepth: MTLDepthStencilState
     private let rainReverseDepth: MTLDepthStencilState
-    private let device: MTLDevice
-    private let library: MTLLibrary
-    private let vertices: MTLBuffer
-    private let boxCount: Int
-    private let cylinderCount: Int
-    private let signs: MTLTexture
+    private let city: PreparedCity
     private(set) var lights: NightLighting?
     private let depth: MTLDepthStencilState
     private let reverseDepth: MTLDepthStencilState
-    private var blocks: [Block] = []
+    private let pipelineLock = NSLock()
     private var pipelines: [Pass: MTLRenderPipelineState] = [:]
     private let lock = NSLock()
     private var frame = Frame()
 
     init?(scene: SCNScene, buildings: Bool) {
-        guard let gpu = MTLCreateSystemDefaultDevice(),
-              let shaders = gpu.makeDefaultLibrary(),
-              let labels = Self.signAtlas(gpu) else { return nil }
-        device = gpu
-        library = shaders
-        signs = labels
+        guard let ready = buildings ? Self.generated : Self.streetsOnly else { return nil }
+        city = ready
+        let gpu = ready.device
         let desc = MTLDepthStencilDescriptor()
         desc.isDepthWriteEnabled = true
         desc.depthCompareFunction = .lessEqual
@@ -85,27 +138,8 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         rainReverseDepth = rainReverse
         volumeDepth = noTest
 
-        let box = Self.prism(sides: 4)
-        let cylinder = Self.prism(sides: 12)
-        boxCount = box.count
-        cylinderCount = cylinder.count
-        guard let geometry = Self.buffer(box + cylinder, on: gpu) else { return nil }
-        vertices = geometry
         super.init()
-
-        var grid = LightGrid()
-        for x in stride(from: -375, through: 375, by: 150) {
-            for z in stride(from: -375, through: 375, by: 150) {
-                let kit = CityArchitecture(x: x, z: z, buildings: buildings)
-                grid.add(kit.boxes, block: [Float(x), Float(z)])
-                let parts = kit.boxes + kit.details + kit.cylinders
-                guard let buffer = Self.buffer(parts, on: gpu) else { return nil }
-                blocks.append(Block(center: [Float(x), Float(z)], parts: buffer,
-                                    boxes: kit.boxes.count, details: kit.details.count,
-                                    cylinders: kit.cylinders.count))
-            }
-        }
-        lights = NightLighting(device: gpu, grid: grid)
+        if let fixed = ready.fixtures { lights = NightLighting(device: gpu, fixtures: fixed) }
         node.name = "generated-city"
         node.boundingBox = (SCNVector3(-465, 0, -465), SCNVector3(465, 166, 465))
         node.castsShadow = false
@@ -173,10 +207,6 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         var current = frame
         let images = exposure
         lock.unlock()
-        // Read the eye for this pass, including the mirrored wet-road view.
-        let view = arguments[SCNModelViewTransform] as? NSValue
-        let eye = view.map { simd_inverse(simd_float4x4($0.scnMatrix4Value)).columns.3 } ?? current.camera
-        let cameraXZ = SIMD2(current.camera.x, current.camera.z)
         encoder.setRenderPipelineState(state)
         encoder.setDepthStencilState(renderer.usesReverseZ ? reverseDepth : depth)
         encoder.setCullMode(.none)
@@ -198,9 +228,11 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             return
         }
+        let inverse = (arguments[SCNModelViewTransform] as? NSValue).map {
+            simd_inverse(simd_float4x4($0.scnMatrix4Value))
+        }
         if batch != .city {
-            guard let view, let target = pass.colorAttachments[0].texture, let lights else { return }
-            let inverseView = simd_inverse(simd_float4x4(view.scnMatrix4Value))
+            guard let inverseView = inverse, let target = pass.colorAttachments[0].texture, let lights else { return }
             var uniforms = AirFrame(viewProjection: mvp, inverseView: inverseView,
                 viewport: [Float(target.width), Float(target.height), current.clock, current.lighting.w],
                 mode: current.lighting.x)
@@ -222,48 +254,69 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             }
             return
         }
-        encoder.setVertexBuffer(vertices, offset: 0, index: 0)
+        encoder.setVertexBuffer(city.vertices, offset: 0, index: 0)
+        encoder.setVertexBuffer(city.instances, offset: 0, index: 1)
+        let signs = city.signs
         encoder.setFragmentBytes(&current.lighting, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setFragmentTexture(signs, index: 0)
         encoder.setFragmentTexture(lights?.fixtures ?? signs, index: 1)
         encoder.setFragmentTexture(lights?.vehicles ?? signs, index: 2)
         // Zero W disables local queries if allocation failed.
+        let eye = inverse?.columns.3 ?? current.camera
         var worldEye = eye
         worldEye.w = lights == nil ? 0 : 1
         encoder.setFragmentBytes(&worldEye, length: MemoryLayout<SIMD4<Float>>.stride, index: 1)
 
-        // Conservative clip-space bounds include overhanging cables, the
-        // tallest possible antenna and the reflected view on wet asphalt.
-        let extent = simd_abs(mvp.columns.0) * 89 + simd_abs(mvp.columns.1) * 83
-            + simd_abs(mvp.columns.2) * 89
-        for block in blocks {
-            let delta = simd_max(simd_abs(cameraXZ - block.center) - 75, .zero)
-            let distance = simd_length_squared(delta)
-            let range: Float = current.lighting.w > 0 ? 235 : 315
-            guard distance < range * range else { continue }
-            let center = mvp * SIMD4<Float>(block.center.x, 83, block.center.y, 1)
-            let w = center.w + extent.w
-            guard w > 0, abs(center.x) <= w + extent.x, abs(center.y) <= w + extent.y else { continue }
+        var transform = mvp
+        encoder.setVertexBytes(&worldEye, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
+        encoder.setVertexBytes(&transform, length: MemoryLayout<simd_float4x4>.stride, index: 2)
 
-            // Parts are block-local. Translate the origin once for both
-            // draws, using the same world coordinates as the bounds above.
-            var blockMVP = mvp
-            let origin = SIMD4<Float>(block.center.x, 0, block.center.y, 1)
-            blockMVP.columns.3 = mvp * origin
-            var localEye = eye - origin
-            encoder.setVertexBytes(&localEye, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
-            encoder.setVertexBytes(&blockMVP, length: MemoryLayout<simd_float4x4>.stride, index: 2)
+        // Test against the actual clip planes for this pass. This works for
+        // the negative-height mirror, recording samples and probe cameras too.
+        let frustum = Frustum(mvp)
+        let cameraXZ = SIMD2(eye.x, eye.z)
+        let range: Float = current.lighting.w > 0 ? 235 : 315
+        let indexStride = MemoryLayout<UInt16>.stride
+        for section in city.sections {
+            let delta = simd_abs(cameraXZ - SIMD2(section.center.x, section.center.z))
+            let closest = simd_max(delta - SIMD2(section.extent.x, section.extent.z), .zero)
+            let distance = simd_length_squared(closest)
+            guard distance < range * range, frustum.intersects(section) else { continue }
+            let count = section.count + (distance < 120 * 120 ? section.details : 0)
+            guard count > 0 else { continue }
+            encoder.setVertexBufferOffset(section.offset, index: 1)
+            encoder.drawIndexedPrimitives(type: .triangle,
+                indexCount: section.round ? city.cylinderCount : city.boxCount,
+                indexType: .uint16, indexBuffer: city.indices,
+                indexBufferOffset: section.round ? city.boxCount * indexStride : 0,
+                instanceCount: count)
+        }
+    }
 
-            // The near-only trim follows the structural boxes in the same
-            // immutable instance buffer. No part allocation during driving.
-            encoder.setVertexBuffer(block.parts, offset: 0, index: 1)
-            let count = block.boxes + (distance < 120 * 120 ? block.details : 0)
-            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: boxCount,
-                                   instanceCount: count)
-            let offset = (block.boxes + block.details) * MemoryLayout<CityPart>.stride
-            encoder.setVertexBufferOffset(offset, index: 1)
-            encoder.drawPrimitives(type: .triangle, vertexStart: boxCount, vertexCount: cylinderCount,
-                                   instanceCount: block.cylinders)
+    // Four simultaneous AABB tests. For each plane, use the projected
+    // support radius so cables and roof antennas stay visible at the edges.
+    private struct Frustum {
+        let x, y, z, w: SIMD4<Float>
+        let ax, ay, az: SIMD4<Float>
+
+        init(_ mvp: simd_float4x4) {
+            func planes(_ c: SIMD4<Float>) -> SIMD4<Float> {
+                SIMD4(c.w + c.x, c.w - c.x, c.w + c.y, c.w - c.y)
+            }
+            x = planes(mvp.columns.0)
+            y = planes(mvp.columns.1)
+            z = planes(mvp.columns.2)
+            w = planes(mvp.columns.3)
+            ax = simd_abs(x)
+            ay = simd_abs(y)
+            az = simd_abs(z)
+        }
+
+        func intersects(_ section: Section) -> Bool {
+            let c = section.center, e = section.extent
+            let distance = x * c.x + y * c.y + z * c.z + w
+            let radius = ax * e.x + ay * e.y + az * e.z
+            return simd_reduce_min(distance + radius) >= 0
         }
     }
 
@@ -277,13 +330,23 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     // HDR, MSAA and the rain technique can all change the active attachments.
     private func pipeline(for pass: MTLRenderPassDescriptor?, batch: Batch) -> MTLRenderPipelineState? {
         guard let pass, let color = pass.colorAttachments[0].texture else { return nil }
-        let key = Pass(batch: batch, colors: (0..<8).map { pass.colorAttachments[$0].texture?.pixelFormat ?? .invalid },
+        // An inline key avoids allocating a colour array on every draw pass.
+        var formats = SIMD8<UInt32>.zero
+        formats[0] = UInt32(color.pixelFormat.rawValue)
+        for i in 1..<8 {
+            if let target = pass.colorAttachments[i].texture {
+                formats[i] = UInt32(target.pixelFormat.rawValue)
+            }
+        }
+        let key = Pass(batch: batch, colors: formats,
                        depth: pass.depthAttachment.texture?.pixelFormat ?? .invalid,
                        stencil: pass.stencilAttachment.texture?.pixelFormat ?? .invalid,
                        samples: color.sampleCount)
-        lock.lock()
-        defer { lock.unlock() }
+        // A first-use compile must not hold the per-frame camera lock.
+        pipelineLock.lock()
+        defer { pipelineLock.unlock() }
         if let cached = pipelines[key] { return cached }
+        let library = city.library
         let desc = MTLRenderPipelineDescriptor()
         switch batch {
         case .city:
@@ -307,15 +370,15 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             target.destinationRGBBlendFactor = .one
             target.writeMask = [.red, .green, .blue]
         }
-        for (index, format) in key.colors.enumerated() where format != .invalid {
-            desc.colorAttachments[index].pixelFormat = format
+        for index in 0..<8 where formats[index] != 0 {
+            desc.colorAttachments[index].pixelFormat = pass.colorAttachments[index].texture?.pixelFormat ?? .invalid
             if index > 0 { desc.colorAttachments[index].writeMask = [] }
         }
         desc.depthAttachmentPixelFormat = key.depth
         desc.stencilAttachmentPixelFormat = key.stencil
         desc.rasterSampleCount = key.samples
         do {
-            let state = try device.makeRenderPipelineState(descriptor: desc)
+            let state = try city.device.makeRenderPipelineState(descriptor: desc)
             pipelines[key] = state
             return state
         } catch {
@@ -331,29 +394,89 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         }
     }
 
-    private static func prism(sides: Int) -> [Vertex] {
-        var result: [Vertex] = []
-        let up = SIMD3<Float>(0, 1, 0)
-        func rim(_ i: Int) -> SIMD3<Float> {
-            let angle = (Float(i) + 0.5) * 2 * .pi / Float(sides)
-            let radius: Float = sides == 4 ? sqrt(0.5) : 0.5
-            return SIMD3<Float>(sin(angle), 0, cos(angle)) * radius
+    private struct CityBatch {
+        var parts: [CityPart] = []
+        var sections: [Section] = []
+
+        init() {
+            parts.reserveCapacity(50_000)
+            sections.reserveCapacity(36 * 6)
         }
-        for i in 0..<sides {
-            let a = rim(i), b = rim(i + 1)
-            let normal = simd_normalize(a + b)
+
+        mutating func add(_ kit: CityArchitecture, at block: SIMD2<Float>) {
+            // A grouped buffer keeps each row's near-only trim immediately
+            // after its structural pieces. No per-pass sorting or copying.
+            func group(_ part: CityPart) -> Int {
+                let x = part.center.x, z = part.center.z
+                if max(abs(x), abs(z)) < 35 { return 4 }
+                if abs(x) > abs(z) { return x > 0 ? 1 : 3 }
+                return z > 0 ? 0 : 2
+            }
+            var rows = [[CityPart]](repeating: [], count: 5)
+            for part in kit.boxes { rows[group(part)].append(part) }
+            let counts = rows.map(\.count)
+            for part in kit.details { rows[group(part)].append(part) }
+            for i in rows.indices {
+                append(rows[i], at: block, count: counts[i], round: false)
+            }
+            append(kit.cylinders, at: block, count: kit.cylinders.count, round: true)
+        }
+
+        mutating func append(_ items: [CityPart], at block: SIMD2<Float>, count: Int, round: Bool) {
+            guard !items.isEmpty else { return }
+            let offset = parts.count * MemoryLayout<CityPart>.stride
+            var low = SIMD3<Float>(repeating: .infinity)
+            var high = SIMD3<Float>(repeating: -.infinity)
+            for part in items {
+                let p = part.center + SIMD4(block.x, 0, block.y, 0)
+                parts.append(CityPart(center: p, size: part.size, tint: part.tint, slope: part.slope))
+                let center = SIMD3(p.x, p.y, p.z)
+                let size = part.size
+                let rise = abs(part.slope.x * size.x) + abs(part.slope.y * size.z)
+                // All part rotations are quarter turns. Pad the bounds for
+                // floating-point roundoff at the far edge of the map.
+                let turned = abs(sin(size.w)) > 0.5
+                let extent = SIMD3(turned ? size.z : size.x, size.y + rise, turned ? size.x : size.z) * 0.5
+                low = simd_min(low, center - extent)
+                high = simd_max(high, center + extent)
+            }
+            sections.append(Section(center: (low + high) * 0.5, extent: (high - low) * 0.5 + 0.01,
+                                    offset: offset, count: count, details: items.count - count, round: round))
+        }
+    }
+
+    // One vertex per corner per face. Indexed triangles halve the vertex
+    // shader work for boxes and avoid the old centre fan on every cap.
+    private struct Geometry {
+        var vertices: [Vertex] = []
+        var indices: [UInt16] = []
+
+        mutating func appendPrism(sides: Int) {
+            let up = SIMD3<Float>(0, 1, 0)
             let top = up * 0.5
-            for p in [a - top, b - top, b + top, a - top, b + top, a + top] {
-                result.append(Vertex(position: p, normal: normal))
+            let radius: Float = sides == 4 ? sqrt(0.5) : 0.5
+            let rim = (0..<sides).map { i -> SIMD3<Float> in
+                let angle = (Float(i) + 0.5) * 2 * .pi / Float(sides)
+                return SIMD3(sin(angle), 0, cos(angle)) * radius
             }
-            for p in [top, a + top, b + top] {
-                result.append(Vertex(position: p, normal: up))
+            for i in rim.indices {
+                let a = rim[i], b = rim[(i + 1) % sides]
+                let normal = simd_normalize(a + b)
+                let v = UInt16(vertices.count)
+                for p in [a - top, b - top, b + top, a + top] {
+                    vertices.append(Vertex(position: p, normal: normal))
+                }
+                indices += [v, v + 1, v + 2, v, v + 2, v + 3]
             }
-            for p in [-top, b - top, a - top] {
-                result.append(Vertex(position: p, normal: -up))
+            for normal in [up, -up] {
+                let v = UInt16(vertices.count)
+                for p in rim { vertices.append(Vertex(position: p + normal * 0.5, normal: normal)) }
+                for i in 1..<(sides - 1) {
+                    let a = v + UInt16(i)
+                    indices += normal.y > 0 ? [v, a, a + 1] : [v, a + 1, a]
+                }
             }
         }
-        return result
     }
 
     private static func signAtlas(_ gpu: MTLDevice) -> MTLTexture? {

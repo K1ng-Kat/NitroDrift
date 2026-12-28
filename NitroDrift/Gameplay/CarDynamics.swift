@@ -69,6 +69,7 @@ struct CarDynamics {
         let steeringInput = clamp(Double((input.right ? 1 : 0) - (input.left ? 1 : 0))
                                   + input.analogSteering, -1, 1)
         let handbrake = input.handbrake || input.gamepadHandbrake
+        let steeringAssist = assist && !handbrake
         let gears = [3.47, 2.17, 1.56, 1.16, 0.87, 0.70]
         let finalDrive = 3.34
         let gearboxEfficiency = 0.86
@@ -120,7 +121,18 @@ struct CarDynamics {
         let rearHandbrake = handbrake ? mu * loadR * 0.85 : 0
         let rearLong = wheelForce - rearBrake - rearHandbrake
         let cappedFrontLong = clamp(frontLong, -mu * loadF, mu * loadF)
-        let cappedRearLong = clamp(rearLong, -mu * loadR, mu * loadR)
+        // Full throttle can consume all available rear grip, leaving the
+        // car turning long after steering is released. Reserve cornering
+        // traction only while turning or gathering a slide.
+        let maxRear = mu * loadR
+        var driveLimit = maxRear
+        if steeringAssist && rearLong > 0 {
+            let demand = max(abs(steeringInput), abs(yawRate) * speed / (mu * gravity),
+                             abs(lateralSpeed) * 0.45)
+            let reserve = 0.80 * min(1, demand)
+            driveLimit *= sqrt(1 - reserve * reserve)
+        }
+        let cappedRearLong = clamp(rearLong, -maxRear, driveLimit)
         let longitudinalForce = cappedFrontLong + cappedRearLong - aeroDrag
             - rollingResistance - engineBraking
         let acceleration = longitudinalForce / mass
@@ -131,8 +143,19 @@ struct CarDynamics {
         // high speeds, and cannot snap instantly between full locks.
         let maxSteer = (0.53 - 0.35 * clamp(speed / 62, 0, 1))
             * (1 + Double(handling) * 0.013)
-        let desiredSteer = maxSteer * steeringInput
-        steerAngle += (desiredSteer - steerAngle) * (1 - exp(-dt * 8.5))
+        var desiredSteer = maxSteer * steeringInput
+        var response = 8.5
+        if steeringAssist {
+            // Limit the rack to a useful tire angle at speed. A progressive
+            // response gives the thumbstick more precision near neutral.
+            let gripAngle = atan(wheelbase * mu * gravity / max(1, speed * speed))
+            let gain = 0.54 + 0.46 * abs(steeringInput)
+            desiredSteer = min(maxSteer, gripAngle + 0.052) * steeringInput * gain
+            if abs(desiredSteer) < abs(steerAngle) || desiredSteer * steerAngle < 0 {
+                response = 22
+            }
+        }
+        steerAngle += (desiredSteer - steerAngle) * (1 - exp(-dt * response))
 
         let corneringStiffnessF = 69000.0 + Double(handling) * 4100
         let corneringStiffnessR = 77000.0 + Double(handling) * 4300
@@ -152,6 +175,13 @@ struct CarDynamics {
         yawRate += yawAcceleration * dt
         let physicalYawLimit = min(1.15, mu * gravity / max(speed, 8))
         yawRate = clamp(yawRate, -physicalYawLimit, physicalYawLimit)
+        if steeringAssist {
+            // Settle the remaining yaw and sideslip as the controls return
+            // to center, independent of display rate. Never snap the heading.
+            let neutral = 1 - abs(steeringInput)
+            yawRate *= exp(-dt * 12 * neutral)
+            lateralSpeed *= exp(-dt * 9 * neutral)
+        }
         if brake > 0 && !handbrake {
             // Preserve steering, but suppress snap rotation on service braking.
             let neutralSteer = 1.0 - min(1.0, abs(steeringInput))

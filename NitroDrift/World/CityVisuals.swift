@@ -327,7 +327,9 @@ enum CityVisuals {
 
     private static let shadowImage: UIImage = {
         let size = CGSize(width: 256, height: 512)
-        let renderer = UIGraphicsImageRenderer(size: size)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: size, format: format)
         return renderer.image { render in
             let cg = render.cgContext
             cg.clear(CGRect(origin: .zero, size: size))

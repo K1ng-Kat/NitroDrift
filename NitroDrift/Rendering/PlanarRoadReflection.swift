@@ -14,6 +14,7 @@ final class PlanarRoadReflection {
     private let lens = SCNCamera()
     private let pass = MTLRenderPassDescriptor()
     private let queue: MTLCommandQueue
+    private let inFlight = DispatchSemaphore(value: 2)
 
     init(scene: SCNScene, queue: MTLCommandQueue) {
         self.queue = queue
@@ -48,14 +49,36 @@ final class PlanarRoadReflection {
         return true
     }
 
-    func render(from camera: SCNNode, pixels: CGSize, surfaces: [SCNMaterial], lights: NightLighting?) {
-        guard let source = camera.camera, pixels.width >= 2, pixels.height >= 2 else { return }
+    func prepare(pixels: CGSize, surfaces: [SCNMaterial], lights: NightLighting?) {
+        guard pixels.width >= 2, pixels.height >= 2 else { return }
         let width = Int(pixels.width) / 2, height = Int(pixels.height) / 2
         let existing = pass.colorAttachments[0].texture
-        let resize = existing?.width != width || existing?.height != height
-        guard let commands = queue.makeCommandBuffer() else { return }
-        if resize && !allocate(width: width, height: height) { return }
-        guard let image = pass.colorAttachments[0].texture else { return }
+        guard existing?.width != width || existing?.height != height,
+              allocate(width: width, height: height),
+              let image = pass.colorAttachments[0].texture else { return }
+        for surface in surfaces {
+            if existing == nil {
+                CityVisuals.setReflection(image, on: surface)
+                lights?.setNight(true, on: surface)
+            } else {
+                // Resolution changes only replace the uniform. Rebuilding
+                // shader modifiers here would recompile materials mid-drive.
+                surface.setValue(SCNMaterialProperty(contents: image), forKey: "ndRoadMirror")
+            }
+        }
+    }
+
+    func render(from camera: SCNNode, pixels: CGSize, surfaces: [SCNMaterial], lights: NightLighting?) {
+        guard let source = camera.camera, pixels.width >= 2, pixels.height >= 2,
+              inFlight.wait(timeout: .now()) == .success else { return }
+        prepare(pixels: pixels, surfaces: surfaces, lights: lights)
+        guard let image = pass.colorAttachments[0].texture,
+              let commands = queue.makeCommandBuffer() else {
+            inFlight.signal()
+            return
+        }
+        commands.addCompletedHandler { [inFlight] _ in inFlight.signal() }
+        let width = image.width, height = image.height
 
         // Reflect the position and all three axes across the road. Reversing
         // local up restores handedness. The shader undoes this vertical flip.
@@ -82,11 +105,5 @@ final class PlanarRoadReflection {
             blit.endEncoding()
         }
         commands.commit()
-        if resize {
-            for surface in surfaces {
-                CityVisuals.setReflection(image, on: surface)
-                lights?.setNight(true, on: surface)
-            }
-        }
     }
 }

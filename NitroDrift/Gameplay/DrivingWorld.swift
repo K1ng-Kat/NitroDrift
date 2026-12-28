@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import SceneKit
 import Metal
+import simd
 
 /// Procedural road-grid scene and an approachable arcade driving model.
 /// All art is generated in code, so the first build needs no external assets.
@@ -53,7 +54,10 @@ final class DrivingWorld {
     private let cinematicDetails = SCNNode()
     private var cinematicFixtures: [SCNNode] = []
 
-    init() {
+    init(style: CarStyle, paint: CarPaint, time: StreetTimeOfDay,
+         quality: GraphicsQuality, weather: StreetWeatherMode) {
+        displayedStyle = style
+        displayedPaint = paint
         createEnvironment()
         cinematicDetails.name = "cinematic-streetscape"
         scene.rootNode.addChildNode(cinematicDetails)
@@ -63,7 +67,9 @@ final class DrivingWorld {
         makeGhost()
         _ = streets
         _ = tireTrails
-        _ = weatherFX
+        configureGraphics(quality)
+        configureTimeOfDay(time)
+        configureWeather(weather, quality: quality)
         resetCar()
     }
 
@@ -72,22 +78,8 @@ final class DrivingWorld {
         elapsed += delta
 
         if currentQuality != session.graphicsQuality || displayedWeather != session.weather {
-            currentQuality = session.graphicsQuality
-            displayedWeather = session.weather
-            configureGraphics(session.graphicsQuality)
-            let wet = session.weather == .rain
-            // Use the original emitter only if the instanced renderer
-            // could not allocate its shared light textures.
-            weatherFX.configure(wet: wet && city?.lights == nil, quality: session.graphicsQuality)
-            if !wet, mirror != nil {
-                mirror = nil
-                for surface in roadSurfaces {
-                    CityVisuals.setReflection(nil, on: surface)
-                    city?.lights?.setNight(session.timeOfDay == .night, on: surface)
-                }
-            }
-            scene.fogStartDistance = wet ? 100 : 150
-            scene.fogEndDistance = wet ? 330 : 440
+            if currentQuality != session.graphicsQuality { configureGraphics(session.graphicsQuality) }
+            configureWeather(session.weather, quality: session.graphicsQuality)
         }
         if displayedTimeOfDay != session.timeOfDay {
             configureTimeOfDay(session.timeOfDay)
@@ -95,7 +87,8 @@ final class DrivingWorld {
         weatherFX.update(x: positionX, z: positionZ)
 
         let startX = positionX, startZ = positionZ
-        if lastResetToken != session.resetToken {
+        let reset = lastResetToken != session.resetToken
+        if reset {
             lastResetToken = session.resetToken
             resetCar()
             streets.reset(mode: session.mode, session: session)
@@ -103,7 +96,9 @@ final class DrivingWorld {
 
         if lastPhase != session.phase {
             lastPhase = session.phase
-            session.input.clear()
+            // start(), goToMenu() and pause already clear old inputs. Keep
+            // a touch that began while the first frame was being prepared.
+            if session.phase != .driving { session.input.clear() }
         }
 
         if displayedPaint != session.paint {
@@ -146,7 +141,7 @@ final class DrivingWorld {
             cameraLookTarget.x += dx
             cameraLookTarget.z += dz
         }
-        updateCamera(delta, session: session)
+        updateCamera(delta, session: session, snap: reset)
         let shutter = film.update(eye: camera, dt: dt, session: session, speed: velocity)
         city?.update(camera: camera.position, time: session.timeOfDay,
                      wet: session.weather == .rain, signals: streets.citySignals.lenses,
@@ -182,6 +177,28 @@ final class DrivingWorld {
 
     func renderExposure(pixels: CGSize, queue: MTLCommandQueue) {
         city?.setExposure(film.render(scene: scene, pixels: pixels, queue: queue))
+    }
+
+    private func configureWeather(_ weather: StreetWeatherMode, quality: GraphicsQuality) {
+        displayedWeather = weather
+        let wet = weather == .rain
+        weatherFX.configure(wet: wet && city?.lights == nil, quality: quality)
+        if !wet, mirror != nil {
+            mirror = nil
+            for surface in roadSurfaces {
+                CityVisuals.setReflection(nil, on: surface)
+                city?.lights?.setNight(displayedTimeOfDay == .night, on: surface)
+            }
+        }
+        scene.fogStartDistance = wet ? 100 : 150
+        scene.fogEndDistance = wet ? 330 : 440
+    }
+
+    func prepareRoad(pixels: CGSize, queue: MTLCommandQueue) {
+        guard displayedWeather == .rain else { return }
+        if mirror == nil { mirror = PlanarRoadReflection(scene: scene, queue: queue) }
+        mirror?.prepare(pixels: pixels, surfaces: roadSurfaces,
+                        lights: displayedTimeOfDay == .night ? city?.lights : nil)
     }
 
     func reflectRoad(from eye: SCNNode, pixels: CGSize, queue: MTLCommandQueue) {
@@ -272,6 +289,7 @@ final class DrivingWorld {
         velocity = 0
         currentNitro = 100
         driftElapsed = 0
+        impactShake = 0
         tireTrails.reset()
         car.position = SCNVector3(0, 0, 35)
         car.eulerAngles = SCNVector3Zero
@@ -389,7 +407,7 @@ final class DrivingWorld {
         }
     }
 
-    private func updateCamera(_ dt: Double, session: GameSession) {
+    private func updateCamera(_ dt: Double, session: GameSession, snap: Bool) {
         var desiredX: Double
         var desiredY: Double
         var desiredZ: Double
@@ -442,29 +460,38 @@ final class DrivingWorld {
         // Keep the driving lens fixed through acceleration, nitro and braking.
         let desiredFOV = session.phase == .driving ? 61.0 : 57.0
         let oldFOV = Double(camera.camera?.fieldOfView ?? 68.0)
-        camera.camera?.fieldOfView = CGFloat(oldFOV + (desiredFOV - oldFOV) * min(1, dt * 3.4))
+        if abs(oldFOV - desiredFOV) > 0.0001 {
+            let next = snap ? desiredFOV : oldFOV + (desiredFOV - oldFOV) * min(1, dt * 3.4)
+            camera.camera?.fieldOfView = CGFloat(abs(next - desiredFOV) < 0.001 ? desiredFOV : next)
+        }
 
         impactShake *= exp(-dt * 10.0)
         if session.phase == .driving {
             desiredY += sin(elapsed * 47) * impactShake * 0.17
         }
-        let targetLerp = Float(1 - exp(-dt * 4.2))
+        let targetLerp: Float = snap ? 1 : Float(1 - exp(-dt * 4.2))
         cameraLookTarget.x += (Float(targetX) - cameraLookTarget.x) * targetLerp
         cameraLookTarget.y += (Float(targetY) - cameraLookTarget.y) * targetLerp
         cameraLookTarget.z += (Float(targetZ) - cameraLookTarget.z) * targetLerp
-        let lerp = Float(min(1, dt * 5))
+        let lerp: Float = snap ? 1 : Float(min(1, dt * 5))
         camera.position = SCNVector3(
             camera.position.x + (Float(desiredX) - camera.position.x) * lerp,
             camera.position.y + (Float(desiredY) - camera.position.y) * lerp,
             camera.position.z + (Float(desiredZ) - camera.position.z) * lerp
         )
-        if session.phase == .driving {
-            // A recovery turn can swing through 180 degrees. Reusing the
-            // last tilted up vector accumulates roll even after a reset.
-            camera.look(at: cameraLookTarget, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
-        } else {
-            camera.look(at: cameraLookTarget)
+        // Construct a level orthonormal basis in every phase. No previous
+        // camera roll survives a turn, a garage transition or a restart.
+        let target = SIMD3(cameraLookTarget.x, cameraLookTarget.y, cameraLookTarget.z)
+        var back = camera.simdPosition - target
+        if back.x * back.x + back.z * back.z < 0.0001 {
+            // Looking straight down has no unique horizon.
+            back.x = -Float(sin(heading)) * 0.01
+            back.z = Float(cos(heading)) * 0.01
         }
+        back = simd_normalize(back)
+        let right = simd_normalize(SIMD3<Float>(back.z, 0, -back.x))
+        let up = simd_cross(back, right)
+        camera.simdOrientation = simd_quatf(simd_float3x3(columns: (right, up, back)))
     }
 
     private func createEnvironment() {
@@ -509,6 +536,7 @@ final class DrivingWorld {
         let asphaltNS = CityVisuals.roadMaterial()
         let asphaltEW = CityVisuals.roadMaterial(horizontal: true)
         roadSurfaces = [asphaltNS, asphaltEW]
+        let paving = StreetSurfaceBatch()
         let roadLines = CityVisuals.roadPaint(.lane)
         roadSurfaces.append(roadLines)
 
@@ -521,9 +549,9 @@ final class DrivingWorld {
             for marker in stride(from: -495, through: 495, by: 15) {
                 // Avoid drawing lines directly through road intersections.
                 if abs(Double(marker) - (Double(marker) / 150).rounded() * 150) < 17 { continue }
-                addBox(width: 0.20, height: 0.012, length: 6.0,
+                paving.add(width: 0.20, height: 0.012, length: 6.0,
                        at: SCNVector3(Float(coordinate), 0.077, Float(marker)), material: roadLines)
-                addBox(width: 6.0, height: 0.012, length: 0.20,
+                paving.add(width: 6.0, height: 0.012, length: 0.20,
                        at: SCNVector3(Float(marker), 0.078, Float(coordinate)), material: roadLines)
             }
         }
@@ -538,16 +566,16 @@ final class DrivingWorld {
             for segment in stride(from: -375, through: 375, by: 150) {
                 for side in [-1.0, 1.0] {
                     let edge = Double(road) + side * 13.25
-                    addBox(width: 2.0, height: 0.21, length: 125,
+                    paving.add(width: 2.0, height: 0.21, length: 125,
                            at: SCNVector3(Float(edge), 0.065, Float(segment)),
                            material: concrete)
-                    addBox(width: 0.19, height: 0.30, length: 125,
+                    paving.add(width: 0.19, height: 0.30, length: 125,
                            at: SCNVector3(Float(Double(road) + side * 12.05), 0.09, Float(segment)),
                            material: curb)
-                    addBox(width: 125, height: 0.21, length: 2.0,
+                    paving.add(width: 125, height: 0.21, length: 2.0,
                            at: SCNVector3(Float(segment), 0.066, Float(edge)),
                            material: concrete)
-                    addBox(width: 125, height: 0.30, length: 0.19,
+                    paving.add(width: 125, height: 0.30, length: 0.19,
                            at: SCNVector3(Float(segment), 0.09, Float(Double(road) + side * 12.05)),
                            material: curb)
                 }
@@ -559,16 +587,17 @@ final class DrivingWorld {
         for x in [-150, 0, 150] {
             for z in [-150, 0, 150] {
                 for stripe in -4...4 {
-                    addBox(width: 1.3, height: 0.008, length: 3.2,
+                    paving.add(width: 1.3, height: 0.008, length: 3.2,
                            at: SCNVector3(Float(x) + Float(stripe) * 2.0, 0.085, Float(z) + 17.5),
                            material: crossing)
-                    addBox(width: 3.2, height: 0.008, length: 1.3,
+                    paving.add(width: 3.2, height: 0.008, length: 1.3,
                            at: SCNVector3(Float(x) + 17.5, 0.087, Float(z) + Float(stripe) * 2.0),
                            material: crossing)
                 }
             }
         }
 
+        paving.install(in: scene)
         let authored = AuthoredCity.install(in: scene)
         city = InstancedMesh(scene: scene, buildings: !authored)
 
@@ -649,10 +678,18 @@ final class DrivingWorld {
         receivers += [metal, glass, pavement]
         let painted = CityVisuals.roadPaint(.reflector)
         roadSurfaces.append(painted)
+        var shared: [SIMD3<Float>: SCNBox] = [:]
         func box(_ width: CGFloat, _ height: CGFloat, _ depth: CGFloat,
                  _ x: Float, _ y: Float, _ z: Float, _ surface: SCNMaterial) {
-            let geometry = SCNBox(width: width, height: height, length: depth, chamferRadius: 0.045)
-            geometry.firstMaterial = surface
+            let key = SIMD3(Float(width), Float(height), Float(depth))
+            let geometry: SCNBox
+            if let part = shared[key] { geometry = part }
+            else {
+                geometry = SCNBox(width: width, height: height, length: depth, chamferRadius: 0.045)
+                geometry.firstMaterial = surface
+                geometry.levelsOfDetail = [SCNLevelOfDetail(geometry: nil, worldSpaceDistance: 155)]
+                shared[key] = geometry
+            }
             let node = SCNNode(geometry: geometry)
             node.position = SCNVector3(x, y, z)
             node.castsShadow = false
@@ -661,6 +698,9 @@ final class DrivingWorld {
         }
         // Roadside objects stay beyond the 12m road half-width and cannot
         // obstruct the collision/traffic grid. Instances share material data.
+        let roofPart = SCNBox(width: 2.8, height: 0.13, length: 1.7, chamferRadius: 0.09)
+        roofPart.firstMaterial = metal
+        roofPart.levelsOfDetail = [SCNLevelOfDetail(geometry: nil, worldSpaceDistance: 155)]
         for road in stride(from: -450, through: 450, by: 150) {
             for segment in stride(from: -375, through: 375, by: 75) {
                 let x = Float(road) + 15.8
@@ -674,8 +714,7 @@ final class DrivingWorld {
                     box(0.16, 0.24, 0.16, x + Float(offset), 0.29, z, metal)
                 }
                 // A sheltered, illuminated transit kiosk in Ultra mode.
-                let roof = SCNNode(geometry: SCNBox(width: 2.8, height: 0.13, length: 1.7, chamferRadius: 0.09))
-                roof.geometry?.firstMaterial = metal
+                let roof = SCNNode(geometry: roofPart)
                 roof.position = SCNVector3(x, 3.48, z)
                 roof.castsShadow = false
                 cinematicDetails.addChildNode(roof)
@@ -706,7 +745,7 @@ final class DrivingWorld {
         shadow.castsShadow = false
         shadow.categoryBitMask = 2
         car.addChildNode(shadow)
-        installCarGeometry(style: .street)
+        installCarGeometry(style: displayedStyle)
     }
 
     private func installCarGeometry(style: CarStyle) {

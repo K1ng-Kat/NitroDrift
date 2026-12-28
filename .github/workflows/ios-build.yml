@@ -45,13 +45,34 @@ jobs:
         run: |
           swiftc NitroDrift/Gameplay/CarDynamics.swift scripts/PhysicsSmokeTest.swift -o "$RUNNER_TEMP/physics-smoke"
           "$RUNNER_TEMP/physics-smoke"
+          swiftc NitroDrift/Rendering/FrameBudget.swift scripts/FrameBudgetTest.swift -o "$RUNNER_TEMP/frame-budget"
+          "$RUNNER_TEMP/frame-budget"
       - name: Install night lighting probes in the disposable simulator checkout
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]')
         run: |
           cp scripts/NightLightingShots.swift NitroDrift/Rendering/
-          sed -i '' '/context.coordinator.start()/i\
-                  if ProcessInfo.processInfo.arguments.contains("-ndNightViews") { NightLightingShots.run(context.coordinator.world, view: view) }
-          ' NitroDrift/Rendering/GameSceneView.swift
+          python3 - <<'PY'
+          from pathlib import Path
+          file = Path("NitroDrift/Rendering/GameSceneView.swift")
+          source = file.read_text()
+          load = "        func load(into view: SCNView) {"
+          attach = "            view.pointOfView = world.pointOfView"
+          start = "            start()"
+          for anchor in [load, attach, start]:
+              assert source.count(anchor) == 1, anchor
+          source = source.replace(load, load + "\n            NightLightingShots.started = CACurrentMediaTime()")
+          source = source.replace(attach, """
+                      if ProcessInfo.processInfo.arguments.contains("-ndNightViews") {
+                          NightLightingShots.run(world, view: view)
+                          return
+                      }
+          """ + attach)
+          source = source.replace(start, start + """
+                      if ProcessInfo.processInfo.arguments.contains("-ndAutomatedDrive") {
+                          NightLightingShots.drive(self, world: world, view: view)
+                      }""")
+          file.write_text(source)
+          PY
       - name: Build for iOS Simulator
         run: |
           set -o pipefail
@@ -95,10 +116,21 @@ jobs:
           xcrun simctl terminate "$DEVICE" com.kingkat.NitroDrift || true
           xcrun simctl launch --stderr="$RUNNER_TEMP/rain.log" "$DEVICE" com.kingkat.NitroDrift \
             -streetWeather Rain -graphicsQuality ultra -screenRefractionEnabled YES -ndAutomatedDrive
-          sleep 35
-          tail -50 "$RUNNER_TEMP/rain.log" || true
+          for attempt in {1..90}; do
+            if [[ -s "$DATA/Documents/drive-start" ]]; then break; fi
+            sleep 1
+          done
+          sleep 10
+          xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/pbr-early.png"
+          for attempt in {1..65}; do
+            if [[ -s "$DATA/Documents/drive-done" ]]; then break; fi
+            sleep 2
+          done
+          tail -60 "$RUNNER_TEMP/rain.log" || true
+          cat "$DATA/Documents/drive.txt" || true
           xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/pbr-ultra.png"
           test -s "$RUNNER_TEMP/pbr-back.png"
+          test -s "$DATA/Documents/drive-done"
       - name: Save rendered screenshots
         if: always() && (github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]'))
         uses: actions/upload-artifact@v4

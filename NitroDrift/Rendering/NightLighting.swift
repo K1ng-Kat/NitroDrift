@@ -20,25 +20,32 @@ final class NightLighting {
         return code
     }()
 
-    init?(device: MTLDevice, grid: LightGrid) {
-        func texture(_ width: Int, _ height: Int) -> MTLTexture? {
-            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float,
-                width: width, height: height, mipmapped: false)
-            desc.storageMode = .shared
-            desc.usage = .shaderRead
-            return device.makeTexture(descriptor: desc)
-        }
-        guard let fixed = texture(LightGrid.width, grid.pixels.count / LightGrid.width),
-              let moving = texture(VehicleLightGrid.width, VehicleLightGrid.height) else { return nil }
-        fixtures = fixed
-        vehicles = moving
-        staticMap = SCNMaterialProperty(contents: fixed)
-        movingMap = SCNMaterialProperty(contents: moving)
-        let stride = MemoryLayout<LightGrid.Texel>.stride
+    private static func texture(_ device: MTLDevice, width: Int, height: Int) -> MTLTexture? {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float,
+            width: width, height: height, mipmapped: false)
+        desc.storageMode = .shared
+        desc.usage = .shaderRead
+        return device.makeTexture(descriptor: desc)
+    }
+
+    static func makeFixtures(device: MTLDevice, grid: LightGrid) -> MTLTexture? {
+        guard let fixed = texture(device, width: LightGrid.width,
+                                  height: grid.pixels.count / LightGrid.width) else { return nil }
         grid.pixels.withUnsafeBytes {
             fixed.replace(region: MTLRegionMake2D(0, 0, fixed.width, fixed.height), mipmapLevel: 0,
-                          withBytes: $0.baseAddress!, bytesPerRow: fixed.width * stride)
+                          withBytes: $0.baseAddress!, bytesPerRow: fixed.width * MemoryLayout<LightGrid.Texel>.stride)
         }
+        return fixed
+    }
+
+    init?(device: MTLDevice, fixtures: MTLTexture) {
+        guard let moving = Self.texture(device, width: VehicleLightGrid.width,
+                                        height: VehicleLightGrid.height) else { return nil }
+        self.fixtures = fixtures
+        vehicles = moving
+        staticMap = SCNMaterialProperty(contents: fixtures)
+        movingMap = SCNMaterialProperty(contents: moving)
+        let stride = MemoryLayout<LightGrid.Texel>.stride
         VehicleLightGrid().pixels.withUnsafeBytes {
             moving.replace(region: MTLRegionMake2D(0, 0, moving.width, moving.height), mipmapLevel: 0,
                            withBytes: $0.baseAddress!, bytesPerRow: moving.width * stride)

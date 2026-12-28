@@ -4,6 +4,62 @@ import UIKit
 import SceneKit
 
 enum NightLightingShots {
+    static var started: CFTimeInterval = 0
+
+    // Only the disposable CI build has this probe. Count SCNView frames in
+    // real time rather than inferring performance from simulated steps.
+    static func drive(_ host: GameSceneView.Coordinator, world: DrivingWorld, view: SCNView) {
+        let session = host.session
+        let directory = URL.documentsDirectory
+        var first: Double?
+        var last = 0.0
+        var count = 0
+        var maxSpeed = 0
+        var maxRoll: Float = 0
+        var logged = 0
+        var samples: [String] = []
+        func report(_ message: String) {
+            samples.append(message)
+            NSLog("ND-PERF %@", message)
+            try? samples.joined(separator: "\n").write(to: directory.appending(path: "drive.txt"),
+                                                        atomically: true, encoding: .utf8)
+        }
+        report(String(format: "scene ready %.3fs", CACurrentMediaTime() - started))
+        session.input.gas = true
+        Timer.scheduledTimer(withTimeInterval: 0.10, repeats: true) { timer in
+            let total = host.frames.total
+            guard total > 0 else { return }
+            let now = CACurrentMediaTime()
+            if first == nil {
+                first = now
+                report(String(format: "first SCNView frame within %.3fs  viewport %.0fx%.0f",
+                              now - started, Double(view.bounds.width), Double(view.bounds.height)))
+                try? Data([1]).write(to: directory.appending(path: "drive-start"), options: .atomic)
+            }
+            let time = now - (first ?? now)
+            maxSpeed = max(maxSpeed, session.speedKPH)
+            maxRoll = max(maxRoll, abs(world.pointOfView.simdWorldRight.y))
+            session.input.gas = true
+            let phase = time.truncatingRemainder(dividingBy: 14)
+            session.input.right = phase > 3.0 && phase < 3.22
+            session.input.left = phase > 5.0 && phase < 5.22
+            guard time - last >= 10 else { return }
+            let fps = Double(total - count) / (time - last)
+            report(String(format: "%.1f seconds  %.2f draws/s  %d frames  scale %.3f  %d km/h  roll %.6f",
+                          time, fps, total, Double(view.contentScaleFactor), session.speedKPH, Double(maxRoll)))
+            precondition(total > count && maxRoll < 0.001)
+            last = time
+            count = total
+            logged += 1
+            if logged >= 8 {
+                timer.invalidate()
+                precondition(maxSpeed > 20, "Car did not accelerate")
+                report("PASS sustained drive, maximum speed \(maxSpeed) km/h")
+                try? Data([1]).write(to: directory.appending(path: "drive-done"), options: .atomic)
+            }
+        }
+    }
+
     static func run(_ world: DrivingWorld, view: SCNView) {
         let test = GameSession()
         test.easyDrive = false
@@ -149,8 +205,23 @@ enum NightLightingShots {
         precondition(car.position.x < 10.5 && abs(car.position.z - contactZ) > 4)
         take("escape", dt: nil)
         test.input.clear()
+        test.phase = .menu
+        for _ in 0..<36 {
+            world.advance(0.05, session: test)
+            precondition(abs(world.pointOfView.simdWorldRight.y) < 0.001)
+        }
+        take("menu")
+        test.phase = .garage
+        for _ in 0..<36 {
+            world.advance(0.05, session: test)
+            precondition(abs(world.pointOfView.simdWorldRight.y) < 0.001)
+        }
+        take("garage")
         test.weather = .dry
         test.start(.freeRide)
+        world.advance(1.0 / 60, session: test)
+        verifyChase()
+        take("reset", dt: nil)
         for _ in 0..<36 { world.advance(0.05, session: test) }
         take("back")
     }
