@@ -23,6 +23,13 @@ enum NightLightingShots {
         func take(_ name: String, _ eye: SCNVector3? = nil, _ target: SCNVector3 = SCNVector3Zero,
                   glow: Bool = true, dt: Double = 0.016) {
             world.advance(dt, session: test)
+            // Compare matched frames with no in-scattering or no rain geometry.
+            if name == "clear" {
+                world.scene.rootNode.childNode(withName: "air-light-volume", recursively: false)?.isHidden = true
+            }
+            if name == "still" {
+                world.scene.rootNode.childNode(withName: "illuminated-rain", recursively: false)?.isHidden = true
+            }
             if let eye {
                 probe.position = eye
                 probe.look(at: target, up: SCNVector3(0, 1, 0), localFront: SCNVector3(0, 0, -1))
@@ -31,7 +38,7 @@ enum NightLightingShots {
             let night = test.timeOfDay == .night
             let refract = test.weather == .rain && test.graphicsQuality == .ultra && test.screenRefractionEnabled
             if refract { world.scene.rootNode.addChildNode(grid) }
-            main.technique = refract ? ScreenSpaceWater.makeTechnique(night: night) : nil
+            main.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: refract, bloom: glow)
             probe.camera?.wantsHDR = world.pointOfView.camera?.wantsHDR ?? false
             probe.camera?.wantsExposureAdaptation = false
             probe.camera?.exposureOffset = world.pointOfView.camera?.exposureOffset ?? 0
@@ -55,6 +62,7 @@ enum NightLightingShots {
             if refract { grid.removeFromParentNode() }
         }
         take("dry")
+        take("clear", dt: 0)
         take("noGlow", glow: false, dt: 0)
         take("lamps", SCNVector3(-3, 9, 53), SCNVector3(8, 0.2, 34))
         take("front", SCNVector3(3.5, 1.25, 25), SCNVector3(0, 1, 35))
@@ -62,6 +70,11 @@ enum NightLightingShots {
         test.graphicsQuality = .ultra
         test.weather = .rain
         take("chase")
+        take("wetLamps", SCNVector3(-3, 9, 53), SCNVector3(8, 0.2, 34))
+        take("beams", SCNVector3(7, 1.4, 23), SCNVector3(0, 1.35, 33))
+        take("cones", SCNVector3(3, 2.1, 51), SCNVector3(10, 3.9, 37))
+        take("still", SCNVector3(3, 2.1, 51), SCNVector3(10, 3.9, 37), dt: 0)
+        take("fall", SCNVector3(3, 2.1, 51), SCNVector3(10, 3.9, 37), dt: 0.025)
         test.input.brake = true
         take("brake", SCNVector3(-2, 1.45, 41), SCNVector3(0, 0.64, 35))
         test.input.brake = false

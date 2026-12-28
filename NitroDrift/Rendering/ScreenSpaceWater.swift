@@ -1,10 +1,11 @@
 import SceneKit
 import UIKit
 
-/// Ultra water refraction replaces SceneKit's postprocessing. Preserve
-/// bright-only night bloom here while limiting refraction to visible road.
+/// Night scattering and optional Ultra water share the scene's color and
+/// depth. Bloom remains limited to HDR highlights in the scene.
 enum ScreenSpaceWater {
     private static let roadMask = 4
+    static let volumeMask = 8
 
     // A flat depth reference for Ultra refraction only. Unlike a color mask,
     // it lets the compositor reject objects between the eye and the road.
@@ -31,11 +32,13 @@ enum ScreenSpaceWater {
         return grid
     }
 
-    static func makeTechnique(night: Bool) -> SCNTechnique? {
+    static func makeTechnique(night: Bool, refraction: Bool, bloom: Bool = true) -> SCNTechnique? {
+        guard night || refraction else { return nil }
         func quad(_ shader: String, _ inputs: [String: String], _ target: String) -> [String: Any] {
             // SceneKit expects a program entry even with Metal functions.
             ["draw": "DRAW_QUAD", "program": shader,
              "metalVertexShader": "ndWaterQuad", "metalFragmentShader": shader,
+             "depthStates": ["enableRead": false, "enableWrite": false],
              "inputs": inputs, "outputs": ["color": target]]
         }
 
@@ -44,7 +47,7 @@ enum ScreenSpaceWater {
         var sequence = ["scene"]
         passes["scene"] = [
             "draw": "DRAW_SCENE",
-            "excludeCategoryMask": roadMask,
+            "excludeCategoryMask": roadMask | volumeMask,
             "outputs": ["color": "sceneColor", "depth": "sceneDepth"],
             "colorStates": ["clear": true, "clearColor": "sceneBackground"]
         ] as [String: Any]
@@ -53,18 +56,35 @@ enum ScreenSpaceWater {
         targets["sceneDepth"] = ["type": "depth", "format": "depth32f"]
         var inputs = ["colorSampler": "sceneColor"]
         var shader = "ndWaterRefraction"
-        targets["coverage"] = ["type": "color", "format": "r8"]
-        targets["roadDepth"] = ["type": "depth", "format": "depth32f"]
-        passes["reference"] = [
-            "draw": "DRAW_SCENE",
-            "includeCategoryMask": roadMask,
-            "outputs": ["color": "coverage", "depth": "roadDepth"],
-            "colorStates": ["clear": true, "clearColor": "0 0 0 0"]
-        ] as [String: Any]
-        sequence.append("reference")
         inputs["depthSampler"] = "sceneDepth"
-        inputs["roadSampler"] = "roadDepth"
+        if refraction {
+            targets["coverage"] = ["type": "color", "format": "r8"]
+            targets["roadDepth"] = ["type": "depth", "format": "depth32f"]
+            passes["reference"] = [
+                "draw": "DRAW_SCENE",
+                "includeCategoryMask": roadMask,
+                "outputs": ["color": "coverage", "depth": "roadDepth"],
+                "colorStates": ["clear": true, "clearColor": "0 0 0 0"]
+            ] as [String: Any]
+            sequence.append("reference")
+            inputs["roadSampler"] = "roadDepth"
+        }
         if night {
+            let halfSize: [String: Any] = ["type": "color", "format": "rgba16f", "scaleFactor": 0.5]
+            targets["slices"] = halfSize
+            targets["air"] = halfSize
+            targets["sliceDepth"] = ["type": "depth", "format": "depth32f", "scaleFactor": 0.5] as [String: Any]
+            // Render only the light field here, never scene geometry. The
+            // camera aspect matches the scene even after rotation or resize.
+            passes["volume"] = [
+                "draw": "DRAW_SCENE",
+                "includeCategoryMask": volumeMask,
+                "colorStates": ["clear": true, "clearColor": "0 0 0 0"],
+                "outputs": ["color": "slices", "depth": "sliceDepth"]
+            ] as [String: Any]
+            passes["march"] = quad("ndAirMarch", ["depthSampler": "sceneDepth", "slices": "slices"], "air")
+            sequence += ["volume", "march"]
+            inputs["airSampler"] = "air"
             let small: [String: Any] = ["type": "color", "format": "rgba16f", "scaleFactor": 0.25]
             targets["bright"] = small
             targets["horizontal"] = small
@@ -74,7 +94,11 @@ enum ScreenSpaceWater {
             passes["blurY"] = quad("ndBlurY", ["colorSampler": "horizontal"], "bloom")
             sequence += ["extract", "blurX", "blurY"]
             inputs["bloomSampler"] = "bloom"
-            shader = "ndNightWet"
+            shader = refraction ? "ndNightWet" : "ndNightDry"
+            if !bloom {
+                // The simulator compares the same frame with bloom disabled.
+                passes["extract"] = quad("ndBlack", [:], "bright")
+            }
         }
         passes["composite"] = quad(shader, inputs, "COLOR")
         sequence.append("composite")

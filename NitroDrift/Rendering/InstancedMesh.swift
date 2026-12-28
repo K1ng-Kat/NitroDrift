@@ -20,11 +20,16 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     }
 
     private struct Frame {
+        var clock: Float = 0
+        var streakCount = 0
         var camera: SIMD4<Float> = [3.5, 4, 47, 1]
         var lighting: SIMD4<Float> = [1, 0, 2, 0] // time of day, horizontal/vertical lens, rain
     }
 
+    private enum Batch { case city, volume, rain }
+
     private struct Pass: Hashable {
+        let batch: Batch
         let colors: [MTLPixelFormat]
         let depth: MTLPixelFormat
         let stencil: MTLPixelFormat
@@ -32,6 +37,11 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
     }
 
     private let node = SCNNode()
+    private let volume = SCNNode()
+    private let rain = SCNNode()
+    private let volumeDepth: MTLDepthStencilState
+    private let rainDepth: MTLDepthStencilState
+    private let rainReverseDepth: MTLDepthStencilState
     private let device: MTLDevice
     private let library: MTLLibrary
     private let vertices: MTLBuffer
@@ -61,6 +71,15 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         guard let reverse = gpu.makeDepthStencilState(descriptor: desc) else { return nil }
         depth = forward
         reverseDepth = reverse
+        desc.isDepthWriteEnabled = false
+        guard let rainReverse = gpu.makeDepthStencilState(descriptor: desc) else { return nil }
+        desc.depthCompareFunction = .lessEqual
+        guard let rainForward = gpu.makeDepthStencilState(descriptor: desc) else { return nil }
+        desc.depthCompareFunction = .always
+        guard let noTest = gpu.makeDepthStencilState(descriptor: desc) else { return nil }
+        rainDepth = rainForward
+        rainReverseDepth = rainReverse
+        volumeDepth = noTest
 
         let box = Self.prism(sides: 4)
         let cylinder = Self.prism(sides: 12)
@@ -88,21 +107,47 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         node.castsShadow = false
         node.rendererDelegate = self
         scene.rootNode.addChildNode(node)
+
+        // Only the isolated lighting pass sees this node. Both atmosphere
+        // draws are excluded from the mirrored camera and road-depth mask.
+        volume.name = "air-light-volume"
+        volume.categoryBitMask = ScreenSpaceWater.volumeMask
+        rain.name = "illuminated-rain"
+        rain.categoryBitMask = PlanarRoadReflection.mainViewOnly
+        rain.renderingOrder = 850
+        for layer in [rain, volume] {
+            layer.boundingBox = (SCNVector3(-560, -20, -560), SCNVector3(560, 175, 560))
+            layer.castsShadow = false
+            layer.isHidden = true
+            layer.rendererDelegate = self
+            scene.rootNode.addChildNode(layer)
+        }
     }
 
-    deinit { node.rendererDelegate = nil }
+    deinit {
+        for layer in [node, rain, volume] { layer.rendererDelegate = nil }
+    }
 
-    func update(camera: SCNVector3, time: StreetTimeOfDay, wet: Bool, signals: SIMD2<Float>) {
+    func update(camera: SCNVector3, time: StreetTimeOfDay, wet: Bool, signals: SIMD2<Float>,
+                elapsed: Double, quality: GraphicsQuality) {
         let mode: Float = time == .day ? 0 : time == .sunset ? 1 : 2
+        let drops = quality == .ultra ? 5400 : quality == .cinematic ? 4100 : 3000
+        let hideVolume = time != .night
+        if volume.isHidden != hideVolume { volume.isHidden = hideVolume }
+        if rain.isHidden == wet { rain.isHidden = !wet }
         lock.lock()
-        frame = Frame(camera: [camera.x, camera.y, camera.z, 1], lighting: [mode, signals.x, signals.y, wet ? 1 : 0])
+        frame = Frame(clock: Float(elapsed), streakCount: wet ? drops : 0,
+                      camera: [camera.x, camera.y, camera.z, 1],
+                      lighting: [mode, signals.x, signals.y, wet ? 1 : 0])
         lock.unlock()
     }
 
     func renderNode(_ node: SCNNode, renderer: SCNRenderer, arguments: [String: Any]) {
+        let batch: Batch = node === volume ? .volume : node === rain ? .rain : .city
+        let pass = renderer.currentRenderPassDescriptor
         guard let encoder = renderer.currentRenderCommandEncoder,
               let matrix = arguments[SCNModelViewProjectionTransform] as? NSValue,
-              let state = pipeline(for: renderer.currentRenderPassDescriptor) else { return }
+              let state = pipeline(for: pass, batch: batch) else { return }
         let mvp = simd_float4x4(matrix.scnMatrix4Value)
         lock.lock()
         var current = frame
@@ -114,6 +159,30 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         encoder.setRenderPipelineState(state)
         encoder.setDepthStencilState(renderer.usesReverseZ ? reverseDepth : depth)
         encoder.setCullMode(.none)
+        if batch != .city {
+            guard let view, let target = pass.colorAttachments[0].texture, let lights else { return }
+            let inverseView = simd_inverse(simd_float4x4(view.scnMatrix4Value))
+            var uniforms = AirFrame(viewProjection: mvp, inverseView: inverseView,
+                viewport: [Float(target.width), Float(target.height), current.clock, current.lighting.w],
+                mode: current.lighting.x)
+            if batch == .volume {
+                // DRAW_QUAD does not provide the real view matrices. Inject
+                // the light field with the exact scene-pass projection here.
+                encoder.setDepthStencilState(volumeDepth)
+                encoder.setFragmentBytes(&uniforms, length: MemoryLayout<AirFrame>.stride, index: 0)
+                encoder.setFragmentTexture(lights.fixtures, index: 0)
+                encoder.setFragmentTexture(lights.vehicles, index: 1)
+                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            } else {
+                encoder.setDepthStencilState(renderer.usesReverseZ ? rainReverseDepth : rainDepth)
+                encoder.setVertexBytes(&uniforms, length: MemoryLayout<AirFrame>.stride, index: 0)
+                encoder.setVertexTexture(lights.fixtures, index: 0)
+                encoder.setVertexTexture(lights.vehicles, index: 1)
+                encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4,
+                                       instanceCount: current.streakCount)
+            }
+            return
+        }
         encoder.setVertexBuffer(vertices, offset: 0, index: 0)
         encoder.setFragmentBytes(&current.lighting, length: MemoryLayout<SIMD4<Float>>.stride, index: 0)
         encoder.setFragmentTexture(signs, index: 0)
@@ -159,10 +228,17 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         }
     }
 
+    private struct AirFrame {
+        let viewProjection: simd_float4x4
+        let inverseView: simd_float4x4
+        let viewport: SIMD4<Float>
+        let mode: Float
+    }
+
     // HDR, MSAA and the rain technique can all change the active attachments.
-    private func pipeline(for pass: MTLRenderPassDescriptor?) -> MTLRenderPipelineState? {
+    private func pipeline(for pass: MTLRenderPassDescriptor?, batch: Batch) -> MTLRenderPipelineState? {
         guard let pass, let color = pass.colorAttachments[0].texture else { return nil }
-        let key = Pass(colors: (0..<8).map { pass.colorAttachments[$0].texture?.pixelFormat ?? .invalid },
+        let key = Pass(batch: batch, colors: (0..<8).map { pass.colorAttachments[$0].texture?.pixelFormat ?? .invalid },
                        depth: pass.depthAttachment.texture?.pixelFormat ?? .invalid,
                        stencil: pass.stencilAttachment.texture?.pixelFormat ?? .invalid,
                        samples: color.sampleCount)
@@ -170,8 +246,22 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         defer { lock.unlock() }
         if let cached = pipelines[key] { return cached }
         let desc = MTLRenderPipelineDescriptor()
-        desc.vertexFunction = library.makeFunction(name: "ndCityVertex")
-        desc.fragmentFunction = library.makeFunction(name: "ndCityFragment")
+        switch batch {
+        case .city:
+            desc.vertexFunction = library.makeFunction(name: "ndCityVertex")
+            desc.fragmentFunction = library.makeFunction(name: "ndCityFragment")
+        case .volume:
+            desc.vertexFunction = library.makeFunction(name: "ndVolumeVertex")
+            desc.fragmentFunction = library.makeFunction(name: "ndVolumeFragment")
+        case .rain:
+            desc.vertexFunction = library.makeFunction(name: "ndStreakVertex")
+            desc.fragmentFunction = library.makeFunction(name: "ndStreakFragment")
+            let target = desc.colorAttachments[0]!
+            target.isBlendingEnabled = true
+            target.sourceRGBBlendFactor = .one
+            target.destinationRGBBlendFactor = .one
+            target.writeMask = [.red, .green, .blue]
+        }
         for (index, format) in key.colors.enumerated() where format != .invalid {
             desc.colorAttachments[index].pixelFormat = format
             if index > 0 { desc.colorAttachments[index].writeMask = [] }

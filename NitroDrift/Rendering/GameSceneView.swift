@@ -40,15 +40,14 @@ struct GameSceneView: UIViewRepresentable {
         let useRefraction = session.graphicsQuality == .ultra
             && session.weather == .rain
             && session.screenRefractionEnabled
-        // Only Ultra refraction needs a custom bloom pass.
-        let night = useRefraction && session.timeOfDay == .night
+        let night = session.timeOfDay == .night
         let coordinator = context.coordinator
-        if coordinator.nightBloom != night || coordinator.refractionActive != useRefraction {
+        if coordinator.nightAir != night || coordinator.refractionActive != useRefraction {
             if coordinator.refractionActive {
                 coordinator.roadReference.removeFromParentNode()
             }
-            uiView.technique = useRefraction ? ScreenSpaceWater.makeTechnique(night: night) : nil
-            coordinator.nightBloom = night
+            uiView.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: useRefraction)
+            coordinator.nightAir = night
             coordinator.refractionActive = useRefraction && uiView.technique != nil
             if coordinator.refractionActive {
                 coordinator.world.scene.rootNode.addChildNode(coordinator.roadReference)
@@ -69,7 +68,7 @@ struct GameSceneView: UIViewRepresentable {
         private let gamepad = RacingGamepad()
         weak var view: SCNView?
         lazy var roadReference = ScreenSpaceWater.referenceGrid()
-        var nightBloom = false
+        var nightAir = false
         var refractionActive = false
         private var displayLink: CADisplayLink?
         private var previousTimestamp: CFTimeInterval = 0

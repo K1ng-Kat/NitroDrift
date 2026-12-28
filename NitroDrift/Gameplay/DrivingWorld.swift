@@ -15,7 +15,6 @@ final class DrivingWorld {
     private var mirror: PlanarRoadReflection?
     private var receivers: [SCNMaterial] = []
     private var vehicleGrid = VehicleLightGrid()
-    private var refractionBloom = false
     private var lampState: Float = -1
     private var fallbackHeads: SCNMaterial?
     private let daylightPools = SCNNode()
@@ -76,7 +75,9 @@ final class DrivingWorld {
             displayedWeather = session.weather
             configureGraphics(session.graphicsQuality)
             let wet = session.weather == .rain
-            weatherFX.configure(wet: wet, quality: session.graphicsQuality)
+            // Use the original emitter only if the instanced renderer
+            // could not allocate its shared light textures.
+            weatherFX.configure(wet: wet && city?.lights == nil, quality: session.graphicsQuality)
             if !wet, mirror != nil {
                 mirror = nil
                 for surface in roadSurfaces {
@@ -89,11 +90,6 @@ final class DrivingWorld {
         }
         if displayedTimeOfDay != session.timeOfDay {
             configureTimeOfDay(session.timeOfDay)
-        }
-        let refraction = session.graphicsQuality == .ultra && session.weather == .rain && session.screenRefractionEnabled
-        if refractionBloom != refraction {
-            refractionBloom = refraction
-            configureBloom()
         }
         weatherFX.update(x: positionX, z: positionZ)
 
@@ -141,7 +137,8 @@ final class DrivingWorld {
         }
         updateCamera(delta, session: session)
         city?.update(camera: camera.position, time: session.timeOfDay,
-                     wet: session.weather == .rain, signals: streets.citySignals.lenses)
+                     wet: session.weather == .rain, signals: streets.citySignals.lenses,
+                     elapsed: elapsed, quality: session.graphicsQuality)
     }
 
     func uploadVehicleLights(queue: MTLCommandQueue) {
@@ -220,13 +217,13 @@ final class DrivingWorld {
     }
 
     private func configureBloom() {
-        // SceneKit can apply its own bright pass unless the Ultra water
-        // compositor owns the final color target. Never apply both.
+        // The night compositor combines the existing bright pass with
+        // the medium in HDR. Do not add a second camera bloom on top.
         let night = displayedTimeOfDay == .night
         let dayBloom: CGFloat = currentQuality == .ultra ? 0.34 : currentQuality == .cinematic ? 0.24 : 0
         camera.camera?.wantsHDR = night || currentQuality != .balanced
         camera.camera?.bloomThreshold = night ? 1.75 : 1.15
-        camera.camera?.bloomIntensity = night ? (refractionBloom ? 0 : 0.28) : dayBloom
+        camera.camera?.bloomIntensity = night ? 0 : dayBloom
     }
 
     private func configureGraphics(_ quality: GraphicsQuality) {

@@ -146,12 +146,96 @@ half4 ndNightOutput(float4 source, float3 bloom)
     return half4(half3(mapped), half(source.a));
 }
 
+#include "AirSlices.h"
+
+// Matching the unmodified perspective cameras' 0.08 and 500 m clip planes.
+// In the marched interval the smaller depth is near-weighted in both Z modes.
+static float ndAirDepth(float raw) {
+    return 40.0 / (0.08 + min(raw, 1.0 - raw) * 499.92);
+}
+
+static float4 ndAirSlice(texture2d<float> slices, float2 pixel, uint index, float2 size, float2 strideUV) {
+    float2 origin = float2(index % 8, index / 8) * size;
+    return slices.sample(ndScreenSampler, (origin + pixel) * strideUV, level(0.0));
+}
+
+// Interleaved gradient noise jitters the first sample and stratifies all
+// subsequent steps. Keep the pattern stable instead of flickering each frame.
+fragment half4 ndAirMarch(NDWaterQuadOut in [[stage_in]],
+                          depth2d<float> depthSampler [[texture(0)]],
+                          texture2d<float> slices [[texture(1)]]) {
+    constexpr sampler nearestZ(coord::normalized, address::clamp_to_edge, filter::nearest);
+    float stop = ndAirDepth(depthSampler.sample(nearestZ, in.uv));
+    if (stop <= 3.5) return half4(0);
+    float jitter = fract(52.982 * fract(dot(floor(in.position.xy), float2(0.06711056, 0.00583715))));
+    float2 dimensions = float2(slices.get_width(), slices.get_height());
+    float2 size = floor(dimensions / 8.0);
+    float2 pixel = clamp(in.uv * size, float2(0.5), size - 0.5);
+    float2 strideUV = 1.0 / dimensions;
+    float4 previous = ndAirSlice(slices, pixel, 0, size, strideUV);
+    float z = ndSliceZ(0.0), transmission = 1.0;
+    float3 scattered = 0.0;
+    for (uint i = 1; i < 64 && z < stop; ++i) {
+        float nextZ = ndSliceZ(float(i));
+        float stepLength = min(stop, nextZ) - z;
+        float4 next = ndAirSlice(slices, pixel, i, size, strideUV);
+        // Gather the local lights at z + jitter * stepLength. The final
+        // partial segment ends exactly at the nearest opaque surface.
+        float4 medium = mix(previous, next, jitter * stepLength / (nextZ - z));
+        float opticalDepth = medium.a * stepLength;
+        scattered += transmission * medium.rgb * stepLength * exp(-0.5 * opticalDepth);
+        transmission *= exp(-opticalDepth);
+        previous = next;
+        z = nextZ;
+    }
+    return half4(half3(scattered), half(1.0 - transmission));
+}
+
+// Bilateral reconstruction. A distant illuminated wall must never leak
+// across the silhouette of the player, the curb or nearby traffic.
+static float3 ndCompositeAir(float3 color, float2 uv, depth2d<float> depthSampler,
+                             texture2d<float> airSampler) {
+    constexpr sampler pointZ(coord::normalized, address::clamp_to_edge, filter::nearest);
+    float z = ndAirDepth(depthSampler.sample(pointZ, uv));
+    if (z <= 3.5) return color;
+    float2 size = float2(airSampler.get_width(), airSampler.get_height());
+    float2 q = uv * size - 0.5;
+    float2 f = fract(q);
+    float4 sum = 0.0;
+    float total = 0.0;
+    for (uint i = 0; i < 4; ++i) {
+        float2 stepUV = float2(i & 1, i >> 1);
+        float2 tap = (floor(q) + stepUV + 0.5) / size;
+        float sampleZ = ndAirDepth(depthSampler.sample(pointZ, tap));
+        float2 weight = mix(1.0 - f, f, stepUV);
+        float agreement = abs(sampleZ - z) / max(0.6, 0.08 * z);
+        float w = weight.x * weight.y / (1.0 + agreement * agreement * 4.0);
+        sum += airSampler.sample(pointZ, tap) * w;
+        total += w;
+    }
+    float4 medium = sum / max(total, 0.008);
+    return color * (1.0 - medium.a) + medium.rgb;
+}
+
+fragment half4 ndBlack() { return half4(0); }
+
+fragment half4 ndNightDry(NDWaterQuadOut in [[stage_in]],
+                          texture2d<float> colorSampler [[texture(0)]],
+                          depth2d<float> depthSampler [[texture(1)]],
+                          texture2d<float> airSampler [[texture(2)]],
+                          texture2d<float> bloomSampler [[texture(3)]]) {
+    float4 source = colorSampler.sample(ndScreenSampler, in.uv);
+    source.rgb = ndCompositeAir(source.rgb, in.uv, depthSampler, airSampler);
+    return ndNightOutput(source, bloomSampler.sample(ndScreenSampler, in.uv).rgb);
+}
+
 fragment half4 ndNightWet(NDWaterQuadOut in [[stage_in]],
                           texture2d<float> colorSampler [[texture(0)]],
                           depth2d<float> depthSampler [[texture(1)]],
                           depth2d<float> roadSampler [[texture(2)]],
-                          texture2d<float> bloomSampler [[texture(3)]])
-{
-    return ndNightOutput(ndRefractRoad(in, colorSampler, depthSampler, roadSampler),
-                         bloomSampler.sample(ndScreenSampler, in.uv).rgb);
+                          texture2d<float> airSampler [[texture(3)]],
+                          texture2d<float> bloomSampler [[texture(4)]]) {
+    float4 source = ndRefractRoad(in, colorSampler, depthSampler, roadSampler);
+    source.rgb = ndCompositeAir(source.rgb, in.uv, depthSampler, airSampler);
+    return ndNightOutput(source, bloomSampler.sample(ndScreenSampler, in.uv).rgb);
 }
