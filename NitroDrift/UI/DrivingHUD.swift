@@ -30,8 +30,10 @@ struct DrivingHUD: View {
                         topHUD(compact: compact)
                         Spacer(minLength: 6)
 
-                        // Speed belongs in the unobstructed middle of the screen,
-                        // avoiding six controls plus a minimap fighting for width.
+                        // Keep the gauge beside the steering buttons and clear of the
+                        // chase car. The car's projected width scales with scene height.
+                        let gaugeX = (steerWidth + spacing) * 2
+                        let room = geo.size.width / 2 - edge - gaugeX - geo.size.height * 0.19
                         HStack(alignment: .bottom, spacing: spacing) {
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack(spacing: spacing) {
@@ -52,12 +54,15 @@ struct DrivingHUD: View {
                                     .foregroundStyle(.white.opacity(0.65))
                             }
 
-                            Spacer(minLength: 2)
-
-                            DriveGauge(session: session, compact: compact)
-                            .frame(width: narrow ? 78 : compact ? 98 : 120)
-                            .padding(.bottom, 5)
-                            .allowsHitTesting(false)
+                            .overlay(alignment: .bottomLeading) {
+                                // The overlay never changes the size or position of either
+                                // control group, even with automatic throttle enabled.
+                                DriveGauge(session: session, compact: compact || room < 110)
+                                    .fixedSize()
+                                    .offset(x: room < 82 ? 0 : gaugeX,
+                                            y: room < 82 ? -controlHeight - 24 : 0)
+                                    .allowsHitTesting(false)
+                            }
 
                             Spacer(minLength: 2)
 
@@ -309,7 +314,9 @@ private struct DriveGauge: View {
             Text("\(session.engineRPM) RPM").font(.system(size:8,weight:.bold,design:.monospaced))
                 .foregroundStyle(.white.opacity(0.8))
         }
-        .shadow(color:.black,radius:4,y:1)
-        .background(RadialGradient(colors:[.black.opacity(0.64),.clear],center:.center,startRadius:10,endRadius:compact ? 65 : 82).padding(-22))
+        .frame(width: compact ? 82 : 110)
+        .padding(.bottom, 6)
+        .padding(.top, 2)
+        .background(.black.opacity(0.62), in: RoundedRectangle(cornerRadius: 14))
     }
 }
