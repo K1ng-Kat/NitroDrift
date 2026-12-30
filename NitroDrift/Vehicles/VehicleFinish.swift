@@ -135,6 +135,7 @@ enum VehicleFinish {
         m.setValue(NSValue(scnMatrix4: SCNMatrix4Identity), forKey: "ndChassis")
         m.setValue(0.0, forKey: "ndAtlas")
         m.setValue(Float(0), forKey: "ndNightBrake")
+        m.setValue(Float(0), forKey: "ndSoftness")
         recolor(m, color)
         return m
     }
@@ -168,6 +169,7 @@ enum VehicleFinish {
     float4x4 ndChassis;
     float ndAtlas;
     float ndNightBrake;
+    float ndSoftness;
     \(SurfaceDetail.grain)
     float3 ndBody = (ndChassis * float4(ndPoint, 1.0)).xyz;
     float3 ndSource = _surface.diffuse.rgb;
@@ -211,7 +213,14 @@ enum VehicleFinish {
     _surface.normal = normalize(_surface.normal + ndRelief * ndPanel * (0.15 * ndFlake + 0.08 * ndDust * ndClose));
 
     \(reflectedStreet)
-    float ndVarnish = (0.078 + 0.64 * pow(ndEdge, 3.5)) * (1.0 - ndDust);
+    // A satin or matte wrap only affects painted panels, leaving glass,
+    // the lamp atlas, accumulated dirt and unpainted trim untouched.
+    float ndWrap = ndSoftness * ndPanel * (1.0 - ndDust);
+    _surface.roughness = mix(_surface.roughness, 0.76, ndWrap);
+    _surface.metalness *= 1.0 - ndWrap * 0.58;
+    _surface.clearCoat *= 1.0 - ndWrap * 0.96;
+    _surface.clearCoatRoughness += 0.44 * ndWrap;
+    float ndVarnish = (0.078 + 0.64 * pow(ndEdge, 3.5)) * (1.0 - ndDust) * (1.0 - ndWrap * 0.9);
     float ndHeight = smoothstep(0.16, 0.82, ndBody.y);
     _surface.diffuse.rgb *= 1.0 - ndPanel * (1.0 - ndHeight) * 0.52;
     _surface.emission.rgb += ndProbe * ndVarnish * ndPanel * (0.25 + 0.75 * ndHeight)

@@ -53,7 +53,7 @@ vertex CityVaryings ndCityVertex(uint vertexID [[vertex_id]], uint instanceID [[
 // below works in linear space. Each surface supplies a tangent-space slope.
 enum CityFinish {
     Steel, Brick, Concrete, Glass, Tower, Shop, Canvas, Sign, Lamp,
-    Signal, AirConditioner, Tank, CementTrim, Enamel, Polymer
+    Signal, AirConditioner, Tank, CementTrim, Enamel, Polymer, LightStrip, ClockFace
 };
 
 struct Finish {
@@ -375,7 +375,8 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
         mat.rough = 0.88;
         mat.slope = grit * 0.14 + float2(0.035 * sin(x * 15.0), 0);
     } else if (kind == Sign && front) {
-        float2 coord = float2(x / width + 0.5, (param + 0.5 - uv.y) / 16.0);
+        // The atlas includes a 64 px row for each shop and landmark.
+        float2 coord = float2(x / width + 0.5, (param + 0.5 - uv.y) * (64.0 / float(signs.get_height())));
         float ink = signs.sample(signSampler, coord).r;
         mat.rough = mix(0.42, 0.22, ink);
         mat.slope = grit * (0.036 - 0.028 * ink);
@@ -387,6 +388,32 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
             float border = fmod(param, 3.0) == 0.0 ? 1.5 * trim : 0.0;
             mat.emission = mix(tint * (0.13 + border), 5.4 * tint + 0.78, ink);
         }
+    } else if (kind == LightStrip) {
+        // Recessed diffusers on rails and tower fins. The ground-facing
+        // luminaires below the rails supply the matching pools of light.
+        mat.rough = 0.24;
+        mat.slope = 0.04 * uv.xy + 0.018 * grit;
+        mat.emission = pigment * (0.25 + 2.9 * glow);
+    } else if (kind == ClockFace && front) {
+        // Inlaid brass chapter ring, hour marks and hands. Work in local
+        // coordinates so the reverse face reads correctly from the south.
+        float2 dial = float2(x / width, uv.y) * 2.0;
+        float radius = length(dial);
+        float aa = clamp(pixel / width * 2.0, 0.002, 0.14);
+        float tick = abs(sin(6.0 * atan2(dial.x, dial.y))) * radius;
+        float ring = 1.0 - smoothstep(0.025, 0.025 + aa, abs(radius - 0.88));
+        float marks = (1.0 - smoothstep(0.15, 0.15 + aa, tick))
+                    * smoothstep(0.63, 0.63 + aa, radius) * (1.0 - smoothstep(0.77, 0.77 + aa, radius));
+        float2 hour = float2(-0.82, 0.572);
+        float2 minute = float2(0.866, 0.5);
+        float hand = min(length(dial - hour * clamp(dot(dial, hour), -0.08, 0.47)),
+                         length(dial - minute * clamp(dot(dial, minute), -0.09, 0.69)));
+        float ink = max(max(marks, ring), 1.0 - smoothstep(0.036, 0.036 + aa, hand));
+        mat.base = mix(float3(0.019, 0.025, 0.032), pigment, ink);
+        mat.metal = mix(0.18, 0.72, ink);
+        mat.rough = 0.25;
+        mat.slope = 0.015 * grit + 0.1 * dial * ring;
+        mat.emission = glow * pigment * (0.04 + ink * 4.0);
     } else if (kind == Lamp || kind == Signal) {
         float strength = night ? 11.0 : 0.88 + glow;
         if (kind == Signal) {

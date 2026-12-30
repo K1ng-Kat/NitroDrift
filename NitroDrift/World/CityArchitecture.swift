@@ -4,7 +4,7 @@ import Foundation
 struct CityPart {
     enum Surface: Int {
         case steel, brick, concrete, glass, tower, shop, canvas, sign, lamp, signal, ac, tank
-        case cementTrim, enamel, polymer
+        case cementTrim, enamel, polymer, lightStrip, clock
     }
     let center: SIMD4<Float> // xyz in block space, surface
     let size: SIMD4<Float>   // width, height, depth, rotation about Y
@@ -15,10 +15,36 @@ struct CityPart {
 /// Streets are 150 m apart. Work in a storefront's coordinates, +Z towards
 /// the street, and rotate the same kit around the four faces of a block.
 final class CityArchitecture {
-    static let signs = ["NITRO", "MIDTOWN", "RACING", "CAFE", "ARCADE", "MOTORS",
-                        "MARKET", "DINER", "LUMEN", "STUDIO", "NOODLES", "VINYL",
-                        "GARAGE", "HOTEL", "RAMEN", "METRO"]
-    private static let accents = [0xba4331, 0x166568, 0xe39235, 0x244376, 0x883451, 0x247986]
+    private static let shops = [
+        "NITRO", "MIDTOWN", "RACING", "CAFE", "ARCADE", "MOTORS", "MARKET", "DINER",
+        "LUMEN", "STUDIO", "NOODLES", "VINYL", "GARAGE", "HOTEL", "RAMEN", "METRO",
+        "ROAST", "PIER", "BAKERY", "CINEMA", "HIFI", "FOUNDRY", "FLUX", "BAY 04"
+    ]
+    static let signs = shops + CitySite.allCases.map { $0.name.uppercased() }
+    private struct Streetscape {
+        let colors: [Int]
+        let stores: [Int]
+        let styles: [Int] // frequencies for brick, concrete and glass
+        let baseFloors: Int
+        let light: Int
+    }
+    private static let profiles: [CityDistrict: Streetscape] = [
+        .downtown: Streetscape(colors: [0xe72373, 0x0fb3c9, 0x7c47dc, 0xc4405d],
+                              stores: [0, 2, 4, 7, 9, 10, 11, 14, 20, 22], styles: [0, 1, 2, 0, 2],
+                              baseFloors: 3, light: 0xffc3c4),
+        .midtown: Streetscape(colors: [0xeb9e2a, 0x2f68b8, 0x804fc2, 0xdc6c32],
+                              stores: [1, 3, 6, 8, 13, 15, 16, 18, 19], styles: [1, 1, 2, 0, 1],
+                              baseFloors: 4, light: 0xffe3ac),
+        .westEnd: Streetscape(colors: [0xd74626, 0xcd8e29, 0xb83835, 0x298875],
+                             stores: [3, 5, 6, 7, 11, 12, 16, 18, 21], styles: [0, 0, 1, 0, 0],
+                             baseFloors: 2, light: 0xffaf69),
+        .skylineEast: Streetscape(colors: [0x157be0, 0x12cda0, 0x5d59d2, 0x1fbaca],
+                                 stores: [2, 3, 8, 9, 13, 14, 15, 19, 20, 22], styles: [2, 2, 2, 1, 2],
+                                 baseFloors: 6, light: 0x90dcff),
+        .port: Streetscape(colors: [0xee681d, 0x15969c, 0xd99432, 0x1474a8],
+                          stores: [0, 5, 6, 7, 10, 12, 17, 21, 23], styles: [1, 0, 1, 2, 1],
+                          baseFloors: 2, light: 0xffc992)
+    ]
     private static let walls = [
         [0xa55e49, 0xba785c, 0x80493e, 0x905647],
         [0xd1b698, 0xa39889, 0xcfc4ac, 0x8e9799],
@@ -28,6 +54,8 @@ final class CityArchitecture {
     private let trim = 0xd2c9b6
     private var seed: UInt64
     private var side = 0
+    private var district: CityDistrict = .downtown
+    private var profile: Streetscape { Self.profiles[district]! }
     private(set) var boxes: [CityPart] = []
     private(set) var details: [CityPart] = []
     private(set) var cylinders: [CityPart] = []
@@ -38,6 +66,10 @@ final class CityArchitecture {
         seed = 0xda71f7 &+ UInt64((x + 375) * 751 + z + 375)
         for edge in 0..<4 {
             side = edge
+            // Style both sides of a street for the district the driver sees
+            // on the HUD, even along the border between two neighbourhoods.
+            let dx = [0, 75, 0, -75][edge], dz = [75, 0, -75, 0][edge]
+            district = CityDistrict.at(x: Double(x + dx), z: Double(z + dz))
             if buildings {
                 // Continue the existing sidewalk up to the shop thresholds.
                 part(-2.45, 0.06, 58.3, 116.6, 0.2, 4.9, 0x454953, .cementTrim)
@@ -49,9 +81,21 @@ final class CityArchitecture {
         }
         side = 0
         if buildings {
+            district = CityDistrict.at(x: Double(x), z: Double(z))
             for u: Float in [-18, 18] {
                 for v: Float in [-18, 18] { tower(u, v) }
             }
+        }
+    }
+
+    init(site: CitySite) {
+        seed = 0x5eed &+ UInt64(site.rawValue)
+        switch site {
+        case .arcade: arcade()
+        case .prism: prism()
+        case .clockworks: clockworks()
+        case .skybridge: skybridge()
+        case .docks: docks()
         }
     }
 
@@ -118,13 +162,14 @@ final class CityArchitecture {
     private func row() {
         // Pinwheel plan: the last 17 metres belong to the next corner lot.
         var left: Float = -56
+        let styleBook = profile
         for lot in 0..<5 {
             let right: Float = lot == 4 ? 39 : -56 + Float(lot + 1) * 19 + Float(pick(5) - 2)
             let x = (left + right) / 2
             let w = right - left - 0.16
             left = right
-            let floors = 2 + pick(6)
-            let style = pick(3)
+            let floors = styleBook.baseFloors + pick(district == .port ? 3 : 5)
+            let style = styleBook.styles[pick(styleBook.styles.count)]
             let color = Self.walls[style][pick(4)]
             let ledge = style == 2 ? 0x8595a1 : trim
             let h = Float(floors) * 3.2
@@ -138,7 +183,28 @@ final class CityArchitecture {
             for edge: Float in [-1, 1] {
                 part(x + edge * (w / 2 - 0.29), roof / 2, 56, 0.55, roof, 0.54, ledge, style == 2 ? .steel : .cementTrim)
             }
-            storefront(x, w)
+            switch district {
+            case .downtown where lot.isMultiple(of: 2):
+                // Tall, two-sided neon fins that read down the boulevard.
+                let post = x + w * 0.4
+                part(post, 8.2, 57.08, 0.36, 6.6, 2.36, steel)
+                part(post, 8.2, 58.29, 0.38, 6.6, 0.12, styleBook.colors[lot % styleBook.colors.count], .lightStrip)
+            case .midtown:
+                part(x, roof + 0.9, 55.4, w * 0.72, 1.15, 1.5, trim, .cementTrim)
+                part(x, roof + 1.95, 55.3, w * 0.46, 1, 1.5, ledge, .cementTrim)
+                part(x, roof + 0.95, 56.2, w * 0.64, 0.14, 0.14, 0xf4ae56, .lightStrip)
+            case .skylineEast:
+                part(x - w / 2 + 0.29, 4.6 + h / 2, 56.35, 0.18, h, 0.24,
+                     lot.isMultiple(of: 2) ? 0x28b6e9 : 0x4279b6, .lightStrip)
+            case .westEnd:
+                part(x, roof - 0.47, 56.1, w, 0.32, 0.91, 0x835647, .cementTrim)
+            case .port:
+                for s: Float in [-1, 1] {
+                    part(x + s * w * 0.25, 4.6 + h / 2, 56.3, 0.38, h, 0.79, 0xb66129, .enamel)
+                }
+            default: break
+            }
+            storefront(x, w, fin: district == .downtown && lot.isMultiple(of: 2))
             if lot == 0 {
                 side = (side + 3) % 4
                 storefront(47.5, 16.7)
@@ -150,7 +216,8 @@ final class CityArchitecture {
                 if style == 0 { fireEscape(featureX, y, floor, floors) }
                 if style == 1 { balcony(featureX, y, w * 0.39) }
                 if style == 2 {
-                    part(x, y, 56.18, w, 0.18, 0.76, ledge, style == 2 ? .steel : .cementTrim)
+                    // Subpixel floor trims are omitted from distant rows.
+                    part(x, y, 56.18, w, 0.18, 0.76, ledge, .steel, detail: true)
                 } else if pick(3) == 0 {
                     airConditioner(x + w * 0.29, y + 0.34)
                 }
@@ -160,9 +227,10 @@ final class CityArchitecture {
         }
     }
 
-    private func storefront(_ x: Float, _ w: Float) {
-        let accent = Self.accents[pick(Self.accents.count)]
-        let name = pick(Self.signs.count)
+    private func storefront(_ x: Float, _ w: Float, fin: Bool = false) {
+        let styleBook = profile
+        let accent = styleBook.colors[pick(styleBook.colors.count)]
+        let name = styleBook.stores[pick(styleBook.stores.count)]
         part(x, 1.96, 56.04, w - 1, 3.55, 0.24, 0x365060, .shop, name)
         part(x, 3.99, 56.25, w - 0.9, 0.93, 0.34, accent, .enamel)
         part(x, 4, 56.44, Float(Self.signs[name].count) * 0.69, 0.76, 0.07, accent, .sign, name)
@@ -173,7 +241,7 @@ final class CityArchitecture {
         for i in -2...2 {
             part(x + Float(i) * (w - 1) / 5, 1.83, 56.21, 0.14, 3.35, 0.21, steel, detail: true)
         }
-        if pick(3) != 0 {
+        if district != .skylineEast && district != .port && pick(3) != 0 {
             part(x, 3.2, 57.15, w - 1.25, 0.13, 2, accent, .canvas, name, riseZ: -0.29)
             part(x, 2.8, 58.13, w - 1.25, 0.29, 0.11, accent, .canvas, name)
         } else {
@@ -181,7 +249,7 @@ final class CityArchitecture {
             part(x, 3.34, 57.61, w - 1.4, 0.08, 0.13, 0xffd88e, .lamp)
         }
         // Projecting signs are readable along the direction of travel.
-        if pick(3) == 0 {
+        if pick(3) == 0 && !fin {
             let post = x + w * 0.36
             part(post, 6.32, 57.68, 0.16, 0.18, 3.46, steel)
             part(post, 5.72, 58.03, 2.8, 1.11, 0.31, accent, .sign, name, turn: 1)
@@ -226,7 +294,8 @@ final class CityArchitecture {
 
     private func tower(_ x: Float, _ z: Float) {
         let w = Float(22 + pick(10))
-        let h = Float(15 + pick(25)) * 3.4
+        let floors = district == .port ? 9 + pick(11) : district == .skylineEast ? 26 + pick(14) : 15 + pick(25)
+        let h = Float(floors) * 3.4
         let variant = pick(4)
         let color = Self.walls[2][variant]
         part(x, h / 2, z, w, h, w, color, .tower, pick(997))
@@ -259,7 +328,7 @@ final class CityArchitecture {
             part(u, 0.71, 61.8, 0.39, 1.1, 0.39, steel, round: true)
             part(u, 8, 63.32, 0.15, 0.16, 3.2, steel, riseZ: 0.11)
             part(u, 8.12, 65, 0.62, 0.21, 1.33, steel)
-            part(u, 8, 65, 0.56, 0.09, 1.24, 0xffdfab, .lamp)
+            part(u, 8, 65, 0.56, 0.09, 1.24, profile.light, .lamp)
             if u != 0 {
                 part(u + 3, 0.72, 61.57, 0.86, 1.1, 0.82, 0x24605a, .polymer, detail: true)
                 part(u + 3, 1.33, 61.57, 0.94, 0.15, 0.88, steel, detail: true)
@@ -300,5 +369,180 @@ final class CityArchitecture {
                 }
             }
         }
+    }
+}
+
+// A landmark is built once in its own street-centred coordinate space. All
+// parts use the same instances, signs, reflection pass and light grid as shops.
+extension CityArchitecture {
+    private func marquee(_ site: CitySite, y: Float, width: Float, height: Float, color: Int) {
+        // Both broad faces carry type, so a single piece serves both approaches.
+        part(0, y, 0, width, height, 0.56, color, .sign, Self.shops.count + site.rawValue)
+    }
+
+    private func beam(_ x1: Float, _ y1: Float, _ x2: Float, _ y2: Float,
+                      at z: Float, width: Float, color: Int, surface: CityPart.Surface = .steel) {
+        let slope = (y2 - y1) / (x2 - x1)
+        let height = width * sqrt(1 + slope * slope)
+        part((x1 + x2) / 2, (y1 + y2) / 2, z, abs(x2 - x1), height, width, color, surface, riseX: slope)
+    }
+
+    private func downlights(_ y: Float, color: Int) {
+        for x: Float in [-8, 0, 8] {
+            part(x, y, 0, 1.8, 0.13, 0.44, color, .lamp)
+        }
+    }
+
+    /// A three-bay arcade marquee with a stepped, backlit pixel crown.
+    private func arcade() {
+        let pink = 0xff2775, blue = 0x1cd4ff
+        for s: Float in [-1, 1] {
+            let x = s * 15.5
+            part(x, 5.4, 0, 2.3, 10.8, 2.6, 0x3b2656, .enamel)
+            part(x, 0.64, 0, 2.7, 1.22, 3, 0x543955, .cementTrim)
+            part(x, 10.65, 0, 2.75, 0.4, 3.3, blue, .lightStrip)
+            for z: Float in [-1.36, 1.36] {
+                for dx: Float in [-0.71, 0.71] {
+                    part(x + dx, 5.76, z, 0.16, 8.4, 0.2, pink, .lightStrip)
+                }
+            }
+            for i in 0..<3 {
+                let x0 = s * (10.9 + Float(i) * 1.22)
+                for sign: Float in [-1, 1] {
+                    beam(x0, 8.8, x0 + s * 0.62, 8.8 + sign * 0.83,
+                         at: 0, width: 0.27, color: blue, surface: .lightStrip)
+                }
+            }
+        }
+        part(0, 7.32, 0, 31, 0.56, 1.6, 0x282244)
+        part(0, 7.65, 0, 31, 0.13, 1.64, pink, .lightStrip)
+        part(0, 10.11, 0, 31, 0.47, 1.6, 0x34214c)
+        part(0, 10.4, 0, 31, 0.15, 1.69, blue, .lightStrip)
+        marquee(.arcade, y: 8.79, width: 19.7, height: 2.15, color: pink)
+        for step in -4...4 {
+            let height: Float = [3.4, 2.4, 1.4, 1.95, 2.66][abs(step)]
+            let x = Float(step) * 1.12
+            part(x, 10.46 + height / 2, 0, 1.08, height, 0.78, 0x882d78, .enamel)
+            part(x, 10.5 + height, 0, 1.1, 0.38, 0.82, pink, .lightStrip)
+        }
+        downlights(6.99, color: 0xf460c2)
+    }
+
+    /// Faceted triangular ribs with violet and gold edges over the avenue.
+    private func prism() {
+        let gold = 0xffba52, violet = 0xa36aff
+        for i in -1...1 {
+            let z = Float(i) * 4.6
+            let peak: Float = i == 0 ? 19 : 15.8
+            for s: Float in [-1, 1] {
+                let x = s * 15.65
+                part(x, 4.15, z, 1.25, 8.3, 1.24, 0xbdad8e, .cementTrim)
+                part(x, 0.73, z, 1.85, 1.46, 1.8, 0x62516c, .enamel)
+                part(x - s * 0.68, 4.76, z, 0.15, 6.61, 0.93, gold, .lightStrip)
+                beam(x, 8, 0, peak, at: z, width: 0.95, color: 0xa69cb0)
+                beam(x, 7.46, 0, peak - 0.54, at: z, width: 0.2,
+                     color: i == 0 ? gold : violet, surface: .lightStrip)
+            }
+        }
+        for s: Float in [-1, 1] {
+            part(s * 6.9, 11.94, 0, 0.13, 4.23, 0.13, 0xffbf65, .lightStrip)
+        }
+        marquee(.prism, y: 8.85, width: 16.2, height: 2.03, color: 0x8e5dec)
+        downlights(7.8, color: 0xd19dff)
+    }
+
+    /// A bronze station clock in a riveted steel span. The dial is one
+    /// enamelled face shaded on both sides, without a separate texture.
+    private func clockworks() {
+        let bronze = 0xaf7436, brass = 0xffc163
+        for s: Float in [-1, 1] {
+            let x = s * 15.38
+            part(x, 5.02, 0, 2.55, 10.04, 2.55, 0x853f2a, .cementTrim)
+            for h: Float in [0.51, 1.21, 7.95, 9.91] {
+                part(x, h, 0, 2.97, 0.48, 2.93, bronze, .enamel)
+            }
+            part(x, 10.71, 0, 1.2, 1.12, 1.2, brass, .lamp)
+            part(x, 11.29, 0, 1.58, 0.17, 1.58, steel)
+            for i in 0..<4 {
+                let start = s * (6.8 + Float(i) * 1.81)
+                let up = i.isMultiple(of: 2)
+                beam(start, up ? 7.59 : 9.64, start + s * 1.81, up ? 9.64 : 7.59,
+                     at: 0, width: 0.29, color: bronze, surface: .enamel)
+            }
+        }
+        part(0, 7.3, 0, 31, 0.66, 1.85, 0x684731)
+        part(0, 9.9, 0, 31, 0.58, 1.8, bronze, .enamel)
+        part(0, 10.25, 0, 29, 0.16, 1.88, brass, .lightStrip)
+        marquee(.clockworks, y: 8.59, width: 13.6, height: 1.94, color: 0xd57931)
+        part(0, 13.99, 0, 7.5, 7.5, 1.9, bronze, .enamel)
+        part(0, 13.99, 0, 7.1, 7.1, 2.03, brass, .clock)
+        part(0, 17.79, 0, 7.97, 0.35, 2.3, bronze, .enamel)
+        for s: Float in [-1, 1] {
+            beam(s * 6.8, 10.3, s * 3.75, 14.17, at: 0, width: 0.47, color: bronze)
+        }
+        downlights(6.94, color: 0xffbc63)
+    }
+
+    /// A glass concourse carried on paired, illuminated diagonal trusses.
+    private func skybridge() {
+        let cyan = 0x2ce9f6
+        for s: Float in [-1, 1] {
+            let x = s * 15.9
+            part(x, 7.25, 0, 2.64, 14.5, 5.6, 0x28627a, .glass, 471)
+            for z: Float in [-2.94, 2.94] {
+                part(x, 7.3, z, 3.24, 14.6, 0.26, 0x476575)
+                part(x, 7.3, z * 1.07, 0.44, 14.6, 0.19, cyan, .lightStrip)
+            }
+        }
+        part(0, 11.84, 0, 38.8, 3.2, 4.98, 0x396b81, .glass, 837)
+        for y: Float in [10, 13.7] {
+            part(0, y, 0, 38.8, 0.54, 5.51, 0x456c7c)
+            for z: Float in [-2.81, 2.81] {
+                part(0, y, z, 38.8, 0.17, 0.13, cyan, .lightStrip)
+            }
+        }
+        for i in 0..<8 {
+            let x = -14.55 + Float(i) * 3.64
+            let up = i.isMultiple(of: 2)
+            for z: Float in [-2.58, 2.58] {
+                beam(x, up ? 10.16 : 13.57, x + 3.64, up ? 13.57 : 10.16, at: z,
+                     width: 0.26, color: 0xaae4e9, surface: .enamel)
+            }
+        }
+        marquee(.skybridge, y: 8.68, width: 15.15, height: 2.1, color: 0x17a5c2)
+        downlights(7.6, color: 0x68e8ff)
+    }
+
+    /// Painted gantry crane, suspended trolley and hazard bands.
+    private func docks() {
+        let orange = 0xf27727, amber = 0xff9828
+        for s: Float in [-1, 1] {
+            let x = s * 15.54
+            for z: Float in [-1.96, 1.96] {
+                part(x, 8.34, z, 1.3, 16.68, 1.45, orange, .enamel)
+                part(x, 1.55, z, 2.37, 3.1, 2.22, 0x272933)
+                for y: Float in [0.72, 1.77, 2.82] {
+                    part(x, y, z, 2.44, 0.37, 2.29, amber, .lightStrip)
+                }
+                beam(x, 6.11, s * 9.11, 12.11, at: z, width: 0.69, color: orange, surface: .enamel)
+            }
+            part(x, 16.77, 0, 2.19, 0.42, 6.19, steel)
+            part(x, 17.14, 0, 0.65, 0.42, 0.65, 0xff3623, .lamp)
+            part(s * 4.3, 11.13, 0, 0.18, 2.18, 0.18, steel)
+        }
+        for y: Float in [12.29, 15.03] {
+            part(0, y, 0, 34.2, 0.81, 4.98, orange, .enamel)
+            part(0, y - 0.41, 0, 34.4, 0.18, 5.04, 0xff8b22, .lightStrip)
+        }
+        for i in 0..<12 {
+            let x = -15.54 + Float(i) * 2.59
+            let up = i.isMultiple(of: 2)
+            beam(x, up ? 12.6 : 14.7, x + 2.59, up ? 14.7 : 12.6, at: 0,
+                 width: 0.28, color: orange, surface: .enamel)
+        }
+        part(9.6, 10.56, 0, 3.74, 2.7, 3.91, 0x346272, .glass, 614)
+        part(9.6, 9.17, 0, 3.89, 0.27, 4.03, orange, .enamel)
+        marquee(.docks, y: 8.83, width: 13.79, height: 2.45, color: 0xee7915)
+        downlights(7.57, color: 0xff933d)
     }
 }

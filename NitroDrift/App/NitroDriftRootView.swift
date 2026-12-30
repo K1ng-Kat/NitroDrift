@@ -24,13 +24,18 @@ struct NitroDriftRootView: View {
 
                 switch session.phase {
                 case .menu:
-                    menu(height: size.size.height).transition(.opacity)
+                    DriveHome(session: session) { phase in
+                        setMenuPhase(phase)
+                        if phase == .leaderboard { online.authenticate() }
+                    }.transition(.opacity)
+                case .career:
+                    CareerView(session: session) { setMenuPhase(.menu) }.transition(.opacity)
                 case .garage:
                     garage.transition(.opacity)
                 case .settings:
-                    settings.transition(.opacity)
+                    DriveSettings(session: session) { setMenuPhase(.menu) }.transition(.opacity)
                 case .events:
-                    events.transition(.opacity)
+                    StreetEventsView(session: session) { setMenuPhase(.menu) }.transition(.opacity)
                 case .levels:
                     StreetSeriesView(session: session) { setMenuPhase(.menu) }
                         .transition(.opacity)
@@ -64,169 +69,8 @@ struct NitroDriftRootView: View {
         }
     }
 
-    private func menu(height: CGFloat) -> some View {
-        let compact = height < 460
-        let buttonHeight: CGFloat = compact ? 44 : 52
-        let options = VStack(alignment: .leading, spacing: compact ? 5 : 9) {
-            if height >= 367 {
-                Text("THE STREETS ARE YOURS")
-                    .font(.system(size: 11, weight: .black, design: .rounded))
-                    .tracking(3)
-                    .foregroundStyle(NitroTheme.orange)
-            }
-
-            NitroLogo(compact: height < 340)
-
-            if height >= 390 {
-                Text("Build your ride. Own the night.")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.78))
-            }
-            if !compact { Spacer(minLength: 8) }
-
-            NitroButton(title: "Free ride", symbol: "steeringwheel", highlighted: true, minimumHeight: buttonHeight) {
-                session.start(.freeRide)
-            }
-            NitroButton(title: "Race events", symbol: "flag.checkered", minimumHeight: buttonHeight) {
-                setMenuPhase(.events)
-            }
-            NitroButton(title: "My garage", symbol: "car.side.fill", minimumHeight: buttonHeight) {
-                setMenuPhase(.garage)
-            }
-            NitroButton(title: "Online / rankings", symbol: "network", minimumHeight: buttonHeight) {
-                setMenuPhase(.leaderboard)
-                online.authenticate()
-            }
-            NitroButton(title: "Settings", symbol: "gearshape.fill", minimumHeight: buttonHeight) {
-                setMenuPhase(.settings)
-            }
-        }
-        // Don't make Free Ride wait for a scroll gesture on phones where
-        // the five buttons already fit in the landscape safe area.
-        return HStack(alignment: .top) {
-            ViewThatFits(in: .vertical) {
-                options.fixedSize(horizontal: false, vertical: true)
-                ScrollView { options }.scrollBounceBehavior(.basedOnSize)
-            }
-            .frame(width: min(298, max(264, height * 0.73)))
-
-            Spacer()
-
-            VStack(alignment: .trailing, spacing: 8) {
-                StatPill(symbol: "dollarsign.circle.fill", text: "\(session.cash) CR")
-                DriverProgress(session: session) { setMenuPhase(.levels) }
-                Spacer()
-                Text("ALPHA 0.8")
-                    .font(.system(size: 10, weight: .black, design: .monospaced))
-                    .tracking(2)
-                    .foregroundStyle(.white.opacity(0.65))
-            }
-        }
-        .padding(.horizontal, 25)
-        .padding(.vertical, compact ? 10 : 15)
-    }
-
     private var garage: some View {
         GarageView(session: session) { setMenuPhase(.menu) }
-    }
-
-    private var settings: some View {
-        HStack {
-            GlassPanel {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 13) {
-                    header("SETTINGS")
-                    Toggle(isOn: Binding(get: { session.highFrameRateEnabled },
-                                         set: { session.setHighFrameRate($0) })) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("120 FPS")
-                            Text("Up to 120 FPS on supported displays. Uses more battery.")
-                                .font(.system(size: 11))
-                                .foregroundStyle(.white.opacity(0.7))
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .tint(NitroTheme.cyan)
-                    Toggle("Haptic feedback", isOn: Binding(
-                        get: { session.hapticsEnabled },
-                        set: { session.setHaptics($0) }
-                    ))
-                    .tint(NitroTheme.cyan)
-
-                    Toggle("Engine / effects", isOn: Binding(get: { session.soundEnabled },
-                                                                  set: { session.setSound($0) })).tint(NitroTheme.cyan)
-                    Toggle("Synthesized soundtrack", isOn: Binding(get: { session.musicEnabled },
-                                                                        set: { session.setMusic($0) })).tint(NitroTheme.cyan)
-                    Toggle("Easy Drive (auto accelerate)", isOn: Binding(
-                        get: { session.easyDrive },
-                        set: { session.setEasyDrive($0) }
-                    ))
-                    .tint(NitroTheme.cyan)
-                    Text("Hold Brake after stopping to reverse. With Easy Drive on, release Brake to drive forward again.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.7))
-                    Toggle("Handling assist", isOn: Binding(get: { session.handlingAssist },
-                                                                 set: { session.setAssist($0) })).tint(NitroTheme.cyan)
-                    Picker("Lighting", selection: Binding(
-                        get: { session.timeOfDay },
-                        set: { session.setTimeOfDay($0) }
-                    )) {
-                        ForEach(StreetTimeOfDay.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    Picker("Road condition", selection: Binding(
-                        get: { session.weather },
-                        set: { session.setWeather($0) }
-                    )) {
-                        ForEach(StreetWeatherMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    Picker("Graphics quality", selection: Binding(
-                        get: { session.graphicsQuality },
-                        set: { session.setQuality($0) }
-                    )) {
-                        ForEach(GraphicsQuality.allCases) { mode in
-                            Text(mode.label).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    Toggle("Screen-space water refraction (experimental)", isOn: Binding(
-                        get: { session.screenRefractionEnabled },
-                        set: { session.setRefraction($0) }
-                    ))
-                    .tint(NitroTheme.cyan)
-                    Text("Ultra + Rain required. Turn this off if your GPU shows artifacts.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.66))
-                    Text("Ultra enables stronger reflections and higher-quality shadows. Balanced saves battery.")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.60))
-                    Text("CAMERA")
-                        .font(.system(size: 11, weight: .black))
-                        .tracking(2)
-                        .foregroundStyle(NitroTheme.cyan)
-                    Text("Switch between chase, hood, and high-angle views while driving.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.75))
-                    Text("Progress is saved automatically on this device.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.65))
-                    Text("NitroDrift Alpha 0.8 • iOS 17+")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.47))
-                    }
-                    .padding(2)
-                }
-                .scrollIndicators(.hidden)
-            }
-            .frame(width: 390)
-            Spacer()
-        }
-        .padding(.horizontal, 25)
     }
 
     private func header(_ title: String) -> some View {
@@ -249,46 +93,6 @@ struct NitroDriftRootView: View {
         }
     }
 
-
-    private var events: some View {
-        HStack(alignment: .top) {
-            GlassPanel {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        header("STREET EVENTS")
-                        Text("EARN CREDITS • BUILD YOUR REP")
-                            .font(.system(size: 11, weight: .black, design: .monospaced))
-                            .foregroundStyle(NitroTheme.cyan)
-                        Text("LEVEL \(session.level) • \(session.reputation) REP")
-                            .font(.system(size: 13, weight: .bold))
-                        NitroButton(title: "Speed Sprint • 900 CR", symbol: "speedometer", highlighted: true) {
-                            session.start(.sprint)
-                        }
-                        Text("Cover 1,600 m in 90 seconds.")
-                            .font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
-                        NitroButton(title: "Circuit Showdown • 1,800 CR", symbol: "flag.checkered") {
-                            session.start(.circuit)
-                        }
-                        Text("Hit 9 neon checkpoint gates in order before your rival.")
-                            .font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
-                        NitroButton(title: "Hot Pursuit • 1,100 CR", symbol: "bolt.car.fill") {
-                            session.start(.pursuit)
-                        }
-                        Text("Survive the chase for 75 seconds without maxing out heat.")
-                            .font(.system(size: 11)).foregroundStyle(.white.opacity(0.7))
-                        if session.bestCircuitTime > 0 {
-                            StatPill(symbol: "trophy.fill", text: String(format: "CIRCUIT PB %.1f s", session.bestCircuitTime))
-                        }
-                    }
-                    .padding(2)
-                }
-            }
-            .frame(width: 390)
-            Spacer()
-        }
-        .padding(.horizontal, 25)
-        .padding(.vertical, 10)
-    }
 
     private var leaderboard: some View {
         HStack(alignment: .top) {

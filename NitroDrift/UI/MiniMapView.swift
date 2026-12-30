@@ -6,12 +6,6 @@ struct MiniMapView: View {
     @ObservedObject var session: GameSession
     var expanded = false
 
-    private var gate: (Double, Double)? {
-        guard session.mode == .circuit || session.mode == .online,
-              StreetSystems.checkpoints.indices.contains(session.raceCheckpoint) else { return nil }
-        return StreetSystems.checkpoints[session.raceCheckpoint]
-    }
-
     var body: some View {
         Canvas { context, size in
             let focus = CGPoint(x: session.playerX, y: session.playerZ)
@@ -41,9 +35,19 @@ struct MiniMapView: View {
                 context.stroke(streets, with: .color(.gray.opacity(0.55)), lineWidth: 4)
             }
 
-            let goal = gate.map { map.point($0.0, $0.1) }
+            let goal = session.destination.map { map.point($0.x,$0.z) }
+            let exploring = session.mode == .freeRide && expanded
+            if let route = session.route {
+                var trace = Path()
+                trace.move(to: car)
+                for point in route.points { trace.addLine(to: map.point(point.x,point.z)) }
+                context.stroke(trace, with: .color(.black.opacity(0.75)),
+                               style: StrokeStyle(lineWidth: expanded ? 6 : 4,lineCap: .round,lineJoin:.round))
+                context.stroke(trace, with: .color(NitroTheme.orange),
+                               style: StrokeStyle(lineWidth: expanded ? 4 : 2.6,lineCap: .round,lineJoin:.round))
+            }
             let rival = session.mode == .online ? OnlineRacing.shared.remoteState.map { map.point($0.x, $0.z) } : nil
-            if expanded {
+            if expanded && !exploring {
                 let markers = [Optional(car), goal, rival].compactMap { $0 }
                 drawDistricts(in: &context, map: map, avoiding: markers)
             }
@@ -55,6 +59,19 @@ struct MiniMapView: View {
                 let pin = circle(goal, expanded ? 7 : 4)
                 context.fill(pin, with: .color(.orange))
                 if expanded { context.stroke(pin, with: .color(.white), lineWidth: 2) }
+            }
+            if exploring {
+                for site in CitySite.allCases {
+                    let p = map.point(site.x,site.z)
+                    let active = session.pin == StreetPoint(site)
+                    let ring = circle(p, expanded ? 10.5 : 5)
+                    let tint = active ? NitroTheme.orange : NitroTheme.cyan
+                    context.fill(ring, with:.color(active ? tint : NitroTheme.background))
+                    context.stroke(ring, with:.color(tint),lineWidth:1.7)
+                    let number = session.discovered.contains(site.id) ? "✓" : String(site.id+1)
+                    let label = Text(number).font(.system(size:12,weight:.black)).foregroundColor(active ? .black : .white)
+                    context.draw(label,at:p)
+                }
             }
             if let rival {
                 let pin = circle(rival, expanded ? 5 : 3)

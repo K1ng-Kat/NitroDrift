@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-enum GamePhase { case menu, driving, garage, settings, events, levels, leaderboard }
+enum GamePhase { case menu, driving, garage, settings, events, levels, career, leaderboard }
 
 enum StreetTimeOfDay: String, CaseIterable, Identifiable {
     case sunset = "Golden Hour"
@@ -30,6 +30,9 @@ enum GraphicsQuality: String, CaseIterable, Identifiable {
 enum DriveMode: String, CaseIterable {
     case freeRide = "Free Ride"
     case series = "Street Series"
+    case tour = "City Tour"
+    case speedTraps = "Speed Traps"
+    case driftRush = "Drift Rush"
     case sprint = "Sprint"
     case circuit = "Circuit"
     case pursuit = "Hot Pursuit"
@@ -116,6 +119,35 @@ struct RaceResult: Identifiable {
 }
 
 final class GameSession: ObservableObject {
+    @Published var pin: StreetPoint?
+    @Published var route: StreetRoute?
+    @Published var toast: String?
+    @Published var discovered = Set(UserDefaults.standard.array(forKey: "visitedCitySites") as? [Int] ?? [])
+    @Published var eventTimes = UserDefaults.standard.dictionary(forKey: "streetEventTimes") as? [String: Double] ?? [:]
+    @Published var sitesPassed = 0
+    @Published var multiplier = 1
+    @Published var rushScore = 0
+    @Published var photoMode = false
+    @Published var showFPS = UserDefaults.standard.bool(forKey: "showFPS") {
+        didSet { store.set(showFPS, forKey: "showFPS") }
+    }
+    @Published var frameRate = 0
+    @Published var useMPH = UserDefaults.standard.bool(forKey: "useMPH") {
+        didSet { store.set(useMPH, forKey: "useMPH") }
+    }
+    @Published var blurEnabled = UserDefaults.standard.object(forKey: "streetMotionBlur") as? Bool ?? true {
+        didSet { store.set(blurEnabled, forKey: "streetMotionBlur") }
+    }
+    @Published var engineVolume = UserDefaults.standard.object(forKey: "engineVolume") as? Double ?? 1 {
+        didSet { store.set(engineVolume, forKey: "engineVolume") }
+    }
+    @Published var musicVolume = UserDefaults.standard.object(forKey: "musicVolume") as? Double ?? 1 {
+        didSet { store.set(musicVolume, forKey: "musicVolume") }
+    }
+    var pinName = "Waypoint"
+    var hideNoticeAt = 0.0
+    var lastSlide = -10.0
+    private var slideCount = 0
     @Published var phase: GamePhase = .menu
     @Published var isDriveReady = false
     @Published private(set) var currentLevel = StreetLevel.all[0]
@@ -229,7 +261,17 @@ final class GameSession: ObservableObject {
         resetMap()
         isDriveReady = false
         mode = selection
-        sprintTime = (selection == .circuit || selection == .online) ? 180 : selection == .pursuit ? 75 : 90
+        Career.shared.startRun()
+        sitesPassed = 0
+        lastSlide = -10
+        slideCount = 0
+        multiplier = 1
+        rushScore = 0
+        pin = nil
+        toast = nil
+        photoMode = false
+        frameRate = 0
+        sprintTime = Double(selection.eventDetails.time)
         if selection == .series { sprintTime = Double(currentLevel.seconds) }
         sprintDistance = 0
         raceElapsed = 0
@@ -252,6 +294,7 @@ final class GameSession: ObservableObject {
         raceResult = nil
         resetToken += 1
         phase = .driving
+        refreshRoute()
         feedback(.medium)
     }
 
@@ -271,6 +314,11 @@ final class GameSession: ObservableObject {
         let total = cash - previousCash
         if won {
             wins += 1
+            Career.shared.win()
+            if DriveMode.events.contains(mode), raceElapsed < (eventTimes[mode.rawValue] ?? .infinity) {
+                eventTimes[mode.rawValue] = raceElapsed
+                store.set(eventTimes, forKey: "streetEventTimes")
+            }
             store.set(wins, forKey: "wins")
         }
         if won && (mode == .circuit || mode == .online) && (bestCircuitTime == 0 || raceElapsed < bestCircuitTime) {
@@ -314,6 +362,16 @@ final class GameSession: ObservableObject {
             }
             return
         }
+        if mode == .driftRush && (rushScore >= 500 || sprintTime <= 0) {
+            let win = rushScore >= 500
+            completeEvent(won: win, distance: rushScore, title: win ? "DRIFT MASTER" : "TIME’S UP",
+                          reward: win ? mode.eventDetails.reward : 0)
+            return
+        }
+        if (mode == .tour || mode == .speedTraps) && sprintTime <= 0 {
+            completeEvent(won: false, distance: sitesPassed, title: "TIME’S UP", reward: 0)
+            return
+        }
         if mode == .sprint {
             sprintDistance += max(0, meters)
             if sprintDistance >= sprintGoal || sprintTime <= 0 { finishSprint() }
@@ -341,6 +399,13 @@ final class GameSession: ObservableObject {
 
     func addDrift(points: Int) {
         guard points > 0 && phase == .driving && !isPaused else { return }
+        Career.shared.drift(points)
+        if mode == .driftRush {
+            slideCount = raceElapsed - lastSlide <= 2 ? slideCount + 1 : 1
+            multiplier = min(5, 1 + (slideCount - 1) / 4)
+            rushScore += points * multiplier
+            lastSlide = raceElapsed
+        }
         driftScore += points
         earn(max(1, points / 3), reputation: max(1, points / 7))
     }
@@ -422,10 +487,15 @@ final class GameSession: ObservableObject {
     func togglePause() {
         guard phase == .driving && raceResult == nil else { return }
         isMapOpen = false
+        photoMode = false
         isPaused.toggle(); input.clear()
     }
 
     func goToMenu() {
+        Career.shared.flush()
+        photoMode = false
+        route = nil
+        pin = nil
         isMapOpen = false
         input.clear()
         isPaused = false
@@ -436,6 +506,9 @@ final class GameSession: ObservableObject {
 
     func resetCar() {
         resetMap()
+        refreshRoute()
+        lastSlide = -10
+        multiplier = 1
         resetToken += 1; input.clear(); speedKPH = 0; gear = 1
         feedback(.light)
     }

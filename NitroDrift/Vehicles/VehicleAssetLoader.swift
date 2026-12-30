@@ -104,7 +104,11 @@ enum VehicleAssetLoader {
                 }
                 if name.contains("wheel_") || slot.contains("rim") || slot.contains("hubcap") {
                     let finish: VehicleFinish.Surface = slot.contains("trim") ? .trim : .steel
-                    return VehicleFinish.material(finish, tint: original.diffuse.contents as? UIColor)
+                    let material = VehicleFinish.material(finish, tint: original.diffuse.contents as? UIColor)
+                    if slot.contains("rim") || slot.contains("hubcap") || slot.isEmpty {
+                        material.name = "player-rim"
+                    }
+                    return material
                 }
                 return original
             }

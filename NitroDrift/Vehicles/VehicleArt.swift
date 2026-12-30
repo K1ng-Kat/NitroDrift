@@ -16,6 +16,8 @@ enum VehicleArt {
         let carbon = VehicleFinish.material(.carbon)
         let glass = VehicleFinish.material(.glass)
         let steel = VehicleFinish.material(.steel)
+        let rim = VehicleFinish.material(.steel)
+        rim.name = "player-rim"
         let rubber = VehicleFinish.material(.tire)
         let headlamp = emissive(UIColor(red: 0.80, green: 0.94, blue: 1, alpha: 1), strength: 1.4)
         headlamp.name = "fallback-headlights"
@@ -102,7 +104,7 @@ enum VehicleArt {
 
                 let hub = SCNNode(geometry: SCNCylinder(radius: 0.30, height: 0.35))
                 hub.eulerAngles.z = .pi / 2
-                hub.geometry?.firstMaterial = steel
+                hub.geometry?.firstMaterial = rim
                 rolling.addChildNode(hub)
                 for spoke in 0..<6 {
                     let spokeNode = box(0.07, 0.41, 0.045, at: side * 0.188, 0, 0,

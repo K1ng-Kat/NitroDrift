@@ -21,55 +21,22 @@ struct DriveLaunchCover: View {
     }
 }
 
-struct DriverProgress: View {
-    @ObservedObject var session: GameSession
-    let open: () -> Void
-
-    var body: some View {
-        Button(action: open) {
-            VStack(spacing: 8) {
-                HStack {
-                    Text("LVL \(session.level)").foregroundStyle(NitroTheme.cyan)
-                    Spacer()
-                    Text(session.wins == 1 ? "1 WIN" : "\(session.wins) WINS")
-                }
-                .font(.system(size: 13, weight: .black, design: .rounded))
-                let progress = session.reputation % GameSession.repPerRank
-                ProgressView(value: Double(progress), total: Double(GameSession.repPerRank))
-                    .tint(NitroTheme.cyan)
-                Text("\(progress) / \(GameSession.repPerRank) REP")
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.78))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Divider().overlay(.white.opacity(0.2))
-                HStack {
-                    Image(systemName: "flag.checkered")
-                    Text("PLAY LEVELS")
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                }
-                .foregroundStyle(NitroTheme.cyan)
-                .font(.system(size: 13, weight: .black, design: .rounded))
-            }
-            .frame(width: 145)
-            .padding(14)
-            .background(NitroTheme.panel.opacity(0.92), in: RoundedRectangle(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.16)) }
-        }
-        .buttonStyle(NitroPressStyle())
-    }
-}
-
 struct StreetSeriesView: View {
     @ObservedObject var session: GameSession
     let back: () -> Void
 
+    @State private var chapter = 0
+
+    private func stages(_ index: Int) -> ArraySlice<StreetLevel> {
+        StreetLevel.all.dropFirst(index * StreetLevel.perChapter).prefix(StreetLevel.perChapter)
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let narrow = geo.size.width < 670
-            let gap: CGFloat = narrow ? 7 : 10
-            let rowHeight = min(126, max(70, (geo.size.height - 107 - gap * 2) / 3))
-            VStack(spacing: 8) {
+            let narrow = geo.size.width < 670 || geo.size.height < 350
+            let gap: CGFloat = narrow ? 5 : 8
+            let rowHeight = min(126, max(64, (geo.size.height - 110 - gap * 4) / 3))
+            VStack(spacing: gap) {
                 HStack(spacing: 12) {
                     Button(action: back) {
                         Image(systemName: "chevron.left").font(.system(size: 16, weight: .bold))
@@ -78,29 +45,57 @@ struct StreetSeriesView: View {
                     }
                     .buttonStyle(NitroPressStyle())
                     .accessibilityLabel("Back to main menu")
-                    Text("STREET SERIES").font(.system(size: 22, weight: .black, design: .rounded))
+                    Text("STREET SERIES").font(.system(size: 22, weight: .black, design: .rounded)).italic()
                     Spacer()
-                    Text("\(session.bestTimes.count) / \(StreetLevel.all.count) CLEAR")
+                    Text("\(session.bestTimes.count) / \(StreetLevel.all.count) CLEARED")
                         .foregroundStyle(NitroTheme.cyan)
                         .font(.system(size: 13, weight: .black, design: .monospaced))
                 }
+                HStack(spacing: gap) {
+                    ForEach(StreetLevel.chapters.indices, id: \.self) { index in
+                        chapterButton(index, compact: narrow)
+                    }
+                }
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: gap), GridItem(.flexible())], spacing: gap) {
-                        ForEach(StreetLevel.all) { level in
+                        ForEach(stages(chapter)) { level in
                             stage(level, height: rowHeight, compact: narrow)
                         }
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                Text("Free Ride earns 100 CR and 50 REP every 500 m. Each driver rank adds 500 CR.")
-                    .font(.system(size: 12, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.85))
-                    .minimumScaleFactor(0.8).lineLimit(1)
+                .id(chapter)
             }
-            .padding(.horizontal, narrow ? 10 : 22)
+            .padding(.horizontal, narrow ? 10 : 20)
             .padding(.vertical, 10)
-            .background(NitroTheme.background.opacity(0.82).ignoresSafeArea())
+            .background(NitroTheme.background.opacity(0.88).ignoresSafeArea())
         }
+        .onAppear {
+            let next = StreetLevel.all.first { session.bestTimes[String($0.id)] == nil }
+            chapter = ((next?.id ?? StreetLevel.all.count) - 1) / StreetLevel.perChapter
+        }
+    }
+
+    private func chapterButton(_ index: Int, compact: Bool) -> some View {
+        let selected = index == chapter
+        let cleared = stages(index).filter { session.bestTimes[String($0.id)] != nil }.count
+        let locked = !session.unlocked(StreetLevel.all[index * StreetLevel.perChapter])
+        return Button { chapter = index } label: {
+            HStack(spacing: 6) {
+                Image(systemName: locked ? "lock.fill" : cleared == StreetLevel.perChapter
+                      ? "checkmark.seal.fill" : "flag.checkered")
+                Text(StreetLevel.chapters[index].uppercased())
+                    .font(.system(size: compact ? 12 : 14, weight: .black, design: .rounded))
+                Spacer(minLength: 0)
+                Text("\(cleared)/\(StreetLevel.perChapter)").monospacedDigit()
+            }
+            .font(.system(size: 12, weight: .bold, design: .rounded))
+            .padding(.horizontal, compact ? 10 : 15).frame(height: 44)
+            .foregroundStyle(selected ? NitroTheme.background : .white.opacity(0.8))
+            .background(selected ? NitroTheme.cyan : .white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+        }
+        .buttonStyle(NitroPressStyle())
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func stage(_ level: StreetLevel, height: CGFloat, compact: Bool) -> some View {
@@ -114,7 +109,7 @@ struct StreetSeriesView: View {
                     .italic()
                     .foregroundStyle(available ? NitroTheme.cyan : .white.opacity(0.38))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(level.title).font(.system(size: compact ? 15 : 18, weight: .black, design: .rounded))
+                    Text(level.title).font(.system(size: compact ? 14 : 17, weight: .black, design: .rounded))
                     Text("\(level.objective) in \(level.seconds) s")
                         .font(.system(size: compact ? 11 : 13, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(0.82))

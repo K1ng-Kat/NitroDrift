@@ -19,6 +19,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         let offset: Int
         let count: Int
         let details: Int
+        let underpassCount: Int?
         let round: Bool
     }
 
@@ -60,6 +61,14 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
                     grid.add(kit.boxes, block: center)
                     data.add(kit, at: center)
                 }
+            }
+            // Roads and discoverable sites stay in place when the optional
+            // authored block asset replaces the generated architecture.
+            for site in CitySite.allCases {
+                let kit = CityArchitecture(site: site)
+                let center = SIMD2(Float(site.x), Float(site.z))
+                grid.add(kit.boxes, block: center)
+                data.addLandmark(kit.boxes, at: center)
             }
             if buildings {
                 for edge in 0..<4 {
@@ -304,7 +313,12 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             let closest = simd_max(delta - SIMD2(section.extent.x, section.extent.z), .zero)
             let distance = simd_length_squared(closest)
             guard distance < range * range, frustum.intersects(section) else { continue }
-            let count = section.count + (distance < 120 * 120 ? section.details : 0)
+            var count = section.count + (distance < 120 * 120 ? section.details : 0)
+            if let supports = section.underpassCount, distance < 17 * 17, abs(eye.y) > 6.5 && abs(eye.y) < 21 {
+                // Keep the chase car visible in the overhead camera when
+                // passing beneath a span. The street-level piers remain.
+                count = supports
+            }
             guard count > 0 else { continue }
             encoder.setVertexBufferOffset(section.offset, index: 1)
             encoder.drawIndexedPrimitives(type: .triangle,
@@ -421,8 +435,16 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         var sections: [Section] = []
 
         init() {
-            parts.reserveCapacity(50_000)
-            sections.reserveCapacity(36 * 6)
+            parts.reserveCapacity(57_000)
+            sections.reserveCapacity(36 * 6 + 28 + CitySite.allCases.count)
+        }
+
+        mutating func addLandmark(_ items: [CityPart], at center: SIMD2<Float>) {
+            // One draw per visible landmark. Prefixing its roadside pieces
+            // also lets the aerial view draw just them with no extra pass.
+            var sorted = items
+            let firstSpan = sorted.partition { abs($0.center.x) - $0.size.x * 0.5 < 12 }
+            append(sorted, at: center, count: sorted.count, round: false, underpassCount: firstSpan)
         }
 
         mutating func add(_ kit: CityArchitecture, at block: SIMD2<Float>) {
@@ -444,7 +466,8 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             append(kit.cylinders, at: block, count: kit.cylinders.count, round: true)
         }
 
-        mutating func append(_ items: [CityPart], at block: SIMD2<Float>, count: Int, round: Bool) {
+        mutating func append(_ items: [CityPart], at block: SIMD2<Float>, count: Int, round: Bool,
+                             underpassCount: Int? = nil) {
             guard !items.isEmpty else { return }
             let offset = parts.count * MemoryLayout<CityPart>.stride
             var low = SIMD3<Float>(repeating: .infinity)
@@ -463,7 +486,8 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
                 high = simd_max(high, center + extent)
             }
             sections.append(Section(center: (low + high) * 0.5, extent: (high - low) * 0.5 + 0.01,
-                                    offset: offset, count: count, details: items.count - count, round: round))
+                                    offset: offset, count: count, details: items.count - count,
+                                    underpassCount: underpassCount, round: round))
         }
     }
 

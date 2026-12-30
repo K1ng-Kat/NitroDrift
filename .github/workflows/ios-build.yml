@@ -49,6 +49,8 @@ jobs:
           "$RUNNER_TEMP/frame-budget"
           swiftc NitroDrift/World/CityMapGeometry.swift scripts/CityMapTest.swift -o "$RUNNER_TEMP/city-map"
           "$RUNNER_TEMP/city-map"
+          swiftc NitroDrift/World/{CitySite,CityMapGeometry,StreetRoute}.swift scripts/StreetRouteTest.swift -o "$RUNNER_TEMP/routes"
+          "$RUNNER_TEMP/routes"
       - name: Install night lighting probes in the disposable simulator checkout
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]')
         run: |
@@ -141,7 +143,7 @@ jobs:
             echo "Missing simulator signal $1"
             return 1
           }
-          for screen in settings reverse map mapgate garage custom levels challenge cleared home; do
+          for screen in settings reverse map mapgate garage custom levels challenge cleared home career events tour photo; do
             wait_for_capture "$screen-ready"
             sleep 1
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/pbr-live-$screen.png"

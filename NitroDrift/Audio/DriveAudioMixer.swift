@@ -10,6 +10,8 @@ final class DriveAudioMixer {
         var speed = 0
         var engine = false
         var music = false
+        var engineVolume: Float = 1
+        var musicVolume: Float = 1
     }
 
     struct Loop {
@@ -118,9 +120,9 @@ final class DriveAudioMixer {
 
     func apply(_ settings: Settings, effects: UInt8) {
         targetRPM = Double(max(875, min(7050, settings.rpm)))
-        targetMotor = settings.engine ? min(0.50, 0.25 + Float(settings.speed) / 1300) : 0
-        targetMusic = settings.music ? 0.13 : 0
-        targetEffects = settings.engine ? 0.65 : 0
+        targetMotor = settings.engine ? settings.engineVolume * min(0.50, 0.25 + Float(settings.speed) / 1300) : 0
+        targetMusic = settings.music ? 0.13 * settings.musicVolume : 0
+        targetEffects = settings.engine ? 0.65 * settings.engineVolume : 0
         guard settings.engine && effects != 0 else { return }
         if effects & AudioDirector.Effect.crash.rawValue != 0 { crash.trigger() }
         if effects & AudioDirector.Effect.checkpoint.rawValue != 0 { checkpoint.trigger() }

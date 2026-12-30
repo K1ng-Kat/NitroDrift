@@ -44,6 +44,7 @@ final class DrivingWorld {
     private var lastPhase: GamePhase = .menu
     private var displayedPaint: CarPaint = .electricBlue
     private var displayedStyle: CarStyle = .street
+    private let customs = VehicleCustoms()
     private var cameraLookTarget = SCNVector3(0, 1.1, 28)
     private var impactShake = 0.0
     private var currentQuality: GraphicsQuality?
@@ -112,6 +113,8 @@ final class DrivingWorld {
             displayedStyle = session.carStyle
             installCarGeometry(style: session.carStyle)
         }
+        customs.sync(displayedStyle, chassis: car, body: vehicleVisual, paint: paintMaterial,
+                     fallback: fallbackHeads != nil)
 
         if session.phase == .driving && !session.isPaused && !stageOnly {
             simulate(delta, session: session)
@@ -348,6 +351,8 @@ final class DrivingWorld {
         tireSpray.update(wet: session.weather == .rain, speed: abs(velocity),
                          quality: session.graphicsQuality)
 
+        Career.shared.observe(dt: dt, velocity: velocity, boosting: canNitro,
+                              rain: session.weather == .rain, night: session.timeOfDay == .night)
         let impact = streets.advance(dt, x: positionX, z: positionZ, speed: velocity, session: session)
         if impact > 0 {
             impactShake = min(1, impactShake + impact)
@@ -393,6 +398,7 @@ final class DrivingWorld {
             OnlineRacing.shared.sendPosition(x: positionX, z: positionZ, heading: heading,
                                              speed: velocity, checkpoint: session.raceCheckpoint, dt: dt)
         }
+        session.observeStreets(x: positionX, z: positionZ, speed: velocity)
         session.updateSprint(delta: dt, meters: velocity * dt)
 
         hudElapsed += dt
@@ -420,6 +426,7 @@ final class DrivingWorld {
             if session.engineRPM != rpm { session.engineRPM = rpm }
             if session.lateralG != frame.lateralG { session.lateralG = frame.lateralG }
             if session.tireGrip != frame.gripUsage { session.tireGrip = frame.gripUsage }
+            if session.destination != nil { session.refreshRoute() }
             hudElapsed = 0
         }
     }
@@ -798,6 +805,7 @@ final class DrivingWorld {
         vehicleVisual.enumerateChildNodes { node, _ in
             if node.geometry != nil { node.categoryBitMask = FilmShutter.playerMask }
         }
+        customs.bind(to: vehicleVisual)
         tireSpray.attach(to: vehicleVisual)
     }
 

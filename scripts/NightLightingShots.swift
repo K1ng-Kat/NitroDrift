@@ -82,6 +82,8 @@ enum NightLightingShots {
                 stopZ = session.playerZ
                 session.setMapOpen(true)
                 precondition(session.isMapOpen && !session.isPaused)
+                session.navigate(to: StreetPoint(CitySite.skybridge), name: CitySite.skybridge.name)
+                precondition((session.route?.meters ?? 0) > 300)
                 mark("map-ready")
                 stage = 7
             case 7 where seen("map-seen"):
@@ -93,9 +95,11 @@ enum NightLightingShots {
             case 8 where session.isDriveReady:
                 session.setMapOpen(true)
                 precondition(session.raceCheckpoint == 0 && session.isMapOpen)
+                link.isPaused = true
                 mark("mapgate-ready")
                 stage = 9
             case 9 where seen("mapgate-seen"):
+                link.isPaused = false
                 session.setMapOpen(false)
                 session.goToMenu()
                 session.phase = .garage
@@ -103,6 +107,9 @@ enum NightLightingShots {
                 stage = 10
             case 10 where seen("garage-seen"):
                 session.setPaint(.amber)
+                GarageStyle.shared.tab = .style
+                GarageStyle.shared.set(GarageLook(rims: .gold, neon: .cyan, wing: .race, finish: .gloss), for: session.carStyle)
+                precondition(GarageStyle().look(for: .street).wing == .race)
                 let initial = session.cash
                 let price = session.handlingPrice()
                 precondition(session.buyHandling() && session.cash == initial - price)
@@ -120,9 +127,13 @@ enum NightLightingShots {
                 session.input.gas = true
                 stage = 13
             case 13 where session.speedKPH > 30:
+                link.isPaused = true
                 mark("challenge-ready")
                 stage = 14
-            case 14 where seen("challenge-seen") && session.raceResult != nil:
+            case 14 where seen("challenge-seen"):
+                link.isPaused = false
+                stage = 141
+            case 141 where session.raceResult != nil:
                 precondition(session.raceResult?.won == true && GameSession().unlocked(StreetLevel.all[1]))
                 mark("cleared-ready")
                 stage = 15
@@ -132,8 +143,36 @@ enum NightLightingShots {
                 mark("home-ready")
                 stage = 16
             case 16 where seen("home-seen"):
+                session.phase = .career
+                mark("career-ready")
+                stage = 17
+            case 17 where seen("career-seen"):
+                session.phase = .events
+                mark("events-ready")
+                stage = 18
+            case 18 where seen("events-seen"):
+                session.start(.tour)
+                session.input.gas = true
+                stage = 19
+            case 19 where session.sitesPassed == 1:
+                precondition(session.currentSite == .prism)
+                session.showFPS = true
+                stage = 20
+            case 20 where session.sitesPassed == 2:
+                precondition(session.currentSite == .skybridge)
+                session.showFPS = false
+                link.isPaused = true
+                mark("tour-ready")
+                stage = 21
+            case 21 where seen("tour-seen"):
+                link.isPaused = false
+                session.togglePause()
+                session.photoMode = true
+                mark("photo-ready")
+                stage = 22
+            case 22 where seen("photo-seen"):
                 timer.invalidate()
-                NSLog("ND-PERF PASS live map, saved garage, first level win and unlock")
+                NSLog("ND-PERF PASS map navigation, garage style, campaign, career, tour and photo mode")
                 mark("controls-done")
             case 2 where driveStart > 0 && session.isDriveReady:
                 NSLog("ND-PERF warm Free Ride ready within %.3fs", CACurrentMediaTime() - driveStart)
@@ -287,6 +326,10 @@ enum NightLightingShots {
         test.weather = .rain
         take("chase")
         verifyChase()
+        for site in CitySite.allCases {
+            let x = Float(site.x), z = Float(site.z)
+            take("site-\(site.rawValue)", SCNVector3(x, 2.45, z+42), SCNVector3(x, 6, z))
+        }
         take("perimeter", SCNVector3(0, 2.45, -478), SCNVector3(0, 2, -500))
         take("perimeterTurn", SCNVector3(-5, 2.45, -493), SCNVector3(8, 2, -500))
         take("wetLamps", SCNVector3(-3, 9, 53), SCNVector3(8, 0.2, 34))

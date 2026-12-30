@@ -17,7 +17,12 @@ struct DrivingHUD: View {
             let edge: CGFloat = narrow ? 8 : compact ? 12 : 23
             let spacing: CGFloat = narrow ? 5 : 9
             ZStack {
-                if session.isMapOpen {
+                if session.photoMode {
+                    Color.clear.ignoresSafeArea().contentShape(Rectangle())
+                        .onTapGesture { session.photoMode = false }
+                        .accessibilityLabel("Return to pause menu")
+                        .accessibilityAction(.escape) { session.photoMode = false }
+                } else if session.isMapOpen {
                     CityMapView(session: session)
                         .transition(reduceMotion ? .opacity : .scale(scale: 0.14, anchor: UnitPoint(x: 0.77, y: 0.09)).combined(with: .opacity))
                 } else {
@@ -49,19 +54,7 @@ struct DrivingHUD: View {
 
                             Spacer(minLength: 2)
 
-                            VStack(spacing: 0) {
-                                Text("\(session.speedKPH)")
-                                    .font(.system(size: compact ? 31 : 47,
-                                                  weight: .black, design: .rounded))
-                                    .monospacedDigit()
-                                    .contentTransition(.numericText())
-                                Text(session.gear < 0 ? "KM/H  R" : "KM/H  G\(session.gear)")
-                                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.75))
-                                Text("\(session.engineRPM) RPM")
-                                    .font(.system(size: 8, weight: .medium, design: .monospaced))
-                                    .foregroundStyle(.white.opacity(0.54))
-                            }
+                            DriveGauge(session: session, compact: compact)
                             .frame(width: narrow ? 78 : compact ? 98 : 120)
                             .padding(.bottom, 5)
                             .allowsHitTesting(false)
@@ -112,16 +105,27 @@ struct DrivingHUD: View {
                     .padding(.top, compact ? 3 : 10)
                 }
 
-                if session.isPaused {
+                if !session.isPaused && !session.isMapOpen {
+                    VStack {
+                        if let message = session.toast {
+                            Label(message,systemImage:"sparkles").foregroundStyle(.white)
+                                .padding(.horizontal,14).frame(height:34)
+                                .background(NitroTheme.background.opacity(0.92), in: Capsule())
+                                .overlay { Capsule().strokeBorder(NitroTheme.orange) }
+                        }
+                        Spacer()
+                    }
+                    .font(.system(size:13,weight:.black,design:.rounded))
+                    .padding(.top,compact ? 67 : 92).allowsHitTesting(false)
+                }
+                if session.isPaused && !session.photoMode {
                     Color.black.opacity(0.85).ignoresSafeArea()
                     GlassPanel {
                         VStack(spacing: 12) {
                             if let result = session.raceResult {
                                 Text(result.title)
                                     .font(.system(size: 23, weight: .black, design: .rounded))
-                                Text(session.mode == .series
-                                     ? session.currentLevel.score(result.distance) + "  •  +\(result.reward) CR"
-                                     : "\(result.distance) • +\(result.reward) CR")
+                                Text(session.eventSummary(result) + "  •  +\(result.reward) CR")
                                     .font(.system(size: 13, weight: .bold, design: .monospaced))
                                     .foregroundStyle(NitroTheme.cyan)
                                     .lineLimit(1).minimumScaleFactor(0.75)
@@ -139,8 +143,17 @@ struct DrivingHUD: View {
                                     } else { session.start(session.mode) }
                                 }
                             } else {
-                                Text("PAUSED")
-                                    .font(.system(size: 25, weight: .black, design: .rounded))
+                                HStack {
+                                    Text("PAUSED").italic()
+                                        .font(.system(size: 24,weight:.black))
+                                    Spacer()
+                                    Button { session.photoMode = true } label: {
+                                        Label("Photo",systemImage:"camera.fill")
+                                            .font(.system(size:13,weight:.bold))
+                                            .frame(height:42).padding(.horizontal,10)
+                                            .background(.white.opacity(0.1),in:Capsule())
+                                    }.buttonStyle(NitroPressStyle())
+                                }
                                 NitroButton(title: "Resume", symbol: "play.fill", highlighted: true) {
                                     session.togglePause()
                                 }
@@ -166,7 +179,7 @@ struct DrivingHUD: View {
             actionIcon("pause.fill", accessibility: "Pause") { session.togglePause() }
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(session.district + (session.weather == .rain ? " · RAIN" : ""))
+                Text(session.district + (session.showFPS ? " · \(session.frameRate) FPS" : (session.weather == .rain ? " · RAIN" : "")))
                     .font(.system(size: compact ? 9 : 12, weight: .heavy, design: .monospaced))
                     .foregroundStyle(NitroTheme.cyan)
                 HStack(spacing: 8) {
@@ -185,6 +198,10 @@ struct DrivingHUD: View {
 
             Spacer(minLength: 2)
 
+            if let route = session.route, session.mode != .circuit && session.mode != .online {
+                RouteReadout(route: route,compact:compact)
+                Spacer(minLength:0)
+            }
             Button { session.setMapOpen(true) } label: {
                 MiniMapView(session: session)
                     .frame(width: compact ? 58 : 78, height: compact ? 58 : 78)
@@ -226,6 +243,9 @@ struct DrivingHUD: View {
     private var detail: String {
         switch session.mode {
         case .freeRide: return ""
+        case .tour: return "SITE \(session.sitesPassed)/5"
+        case .speedTraps: return "\(session.sitesPassed)/3  80+ KM/H"
+        case .driftRush: return "\(session.rushScore)/500   ×\(session.multiplier)"
         case .series: return "L\(session.currentLevel.id)  " + session.currentLevel.score(session.levelScore)
         case .sprint: return "\(Int(session.sprintDistance)) / \(Int(session.sprintGoal)) M"
         case .pursuit: return "HEAT \(Int(session.heat))% • \(session.wantedLevel) STARS"
@@ -245,5 +265,51 @@ struct DrivingHUD: View {
         }
         .buttonStyle(NitroPressStyle())
         .accessibilityLabel(accessibility)
+    }
+}
+
+private struct RouteReadout: View {
+    let route: StreetRoute
+    let compact: Bool
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName:route.symbol).font(.system(size:21,weight:.black))
+                .foregroundStyle(NitroTheme.orange)
+            VStack(alignment:.leading,spacing:2) {
+                Text(route.name.uppercased()).font(.system(size:compact ? 11 : 14,weight:.heavy,design:.rounded))
+                Text(route.next < 5 ? "NOW" : "\(route.next) M").font(.system(size:11,weight:.bold,design:.monospaced))
+                    .foregroundStyle(NitroTheme.orange)
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.66)
+        .padding(.horizontal,10).padding(.vertical,6)
+        .background(NitroTheme.background.opacity(0.9),in:RoundedRectangle(cornerRadius:10))
+    }
+}
+
+private struct DriveGauge: View {
+    @ObservedObject var session: GameSession
+    let compact: Bool
+
+    var body: some View {
+        VStack(spacing: 1) {
+            Text("\(session.useMPH ? Int((Double(session.speedKPH) / 1.609344).rounded()) : session.speedKPH)")
+                .font(.system(size:compact ? 33 : 47,weight:.black))
+                .fontWidth(.condensed).italic().monospacedDigit()
+            HStack(spacing: 6) {
+                Text(session.useMPH ? "MPH" : "KM/H")
+                Text(session.gear < 0 ? "R" : "G\(session.gear)").foregroundStyle(NitroTheme.cyan)
+            }
+            .font(.system(size:10,weight:.black,design:.monospaced))
+            HStack(spacing: 2) {
+                ForEach(0..<14, id: \.self) { i in
+                    Capsule().fill(i * 500 < session.engineRPM ? (i < 11 ? NitroTheme.cyan : NitroTheme.orange) : .white.opacity(0.3))
+                }
+            }.frame(width:compact ? 70 : 94,height:5).padding(.vertical,3)
+            Text("\(session.engineRPM) RPM").font(.system(size:8,weight:.bold,design:.monospaced))
+                .foregroundStyle(.white.opacity(0.8))
+        }
+        .shadow(color:.black,radius:4,y:1)
+        .background(RadialGradient(colors:[.black.opacity(0.64),.clear],center:.center,startRadius:10,endRadius:compact ? 65 : 82).padding(-22))
     }
 }

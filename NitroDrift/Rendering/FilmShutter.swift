@@ -48,7 +48,7 @@ final class FilmShutter {
         defer { previous = driving ? current : nil }
         let prior = previous ?? current
         let travel = simd_distance(current.transform.columns.3, prior.transform.columns.3)
-        let valid = driving && previous != nil && prior.mode == current.mode &&
+        let valid = (session.blurEnabled || recording) && driving && previous != nil && prior.mode == current.mode &&
             prior.reset == current.reset && dt > 0 && dt < 0.10 && travel < 6 && speed > 0.5
         // Keep a comparable exposure at 30/60 Hz and fade in from a stop.
         let fraction = valid ? Float(min(0.92, 1 / (66 * dt)) * min(1, speed / 6)) : 0

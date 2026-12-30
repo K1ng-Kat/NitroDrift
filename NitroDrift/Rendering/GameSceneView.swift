@@ -166,6 +166,7 @@ struct GameSceneView: UIViewRepresentable {
         }
 
         @objc private func suspend() {
+            Career.shared.flush()
             displayLink?.isPaused = true
             previousTimestamp = 0
             view?.isPlaying = false
@@ -226,6 +227,7 @@ struct GameSceneView: UIViewRepresentable {
             let valid = !force && !changed && sampleTime > 0 && target == hz && elapsed >= interval
                 && (driving ? session.isDriveReady : sampleFrames > 0)
             let fps = valid ? Double(rendered - sampleFrames) / elapsed : 0
+            if session.showFPS && driving && valid { session.frameRate = Int(fps.rounded()) }
             budget.observe(fps: fps, target: hz, now: now, minimum: pressure, driving: driving, menu: menu)
             sampleFrames = rendered
             sampleTime = now
@@ -299,7 +301,8 @@ struct GameSceneView: UIViewRepresentable {
             }
             AudioDirector.shared.update(speed: session.speedKPH, rpm: session.engineRPM, boosting: session.input.nitro,
                                         running: activeDrive, soundEnabled: session.soundEnabled,
-                                        musicEnabled: session.musicEnabled)
+                                        musicEnabled: session.musicEnabled, engineVolume: Float(session.engineVolume),
+                                        musicVolume: Float(session.musicVolume))
         }
 
         deinit { displayLink?.invalidate() }

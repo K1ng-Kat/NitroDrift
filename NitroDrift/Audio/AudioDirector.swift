@@ -50,11 +50,11 @@ final class AudioDirector {
     }
 
     func update(speed: Int, rpm: Int, boosting: Bool, running: Bool,
-                soundEnabled: Bool, musicEnabled: Bool) {
+                soundEnabled: Bool, musicEnabled: Bool, engineVolume: Float, musicVolume: Float) {
         prepare()
         let target = DriveAudioMixer.Settings(rpm: rpm, speed: speed,
                                                engine: running && soundEnabled,
-                                               music: musicEnabled)
+                                               music: musicEnabled, engineVolume: engineVolume, musicVolume: musicVolume)
         let boost = boosting && !nitroWasActive && target.engine
         nitroWasActive = boosting
         if target != previous || boost {
