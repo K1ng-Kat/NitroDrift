@@ -30,6 +30,8 @@ struct NitroDriftRootView: View {
                     }.transition(.opacity)
                 case .career:
                     CareerView(session: session) { setMenuPhase(.menu) }.transition(.opacity)
+                case .dispatch:
+                    DispatchBoard(session: session) { setMenuPhase(.menu) }.transition(.opacity)
                 case .garage:
                     garage.transition(.opacity)
                 case .settings:

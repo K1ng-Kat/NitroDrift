@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The existing scene stays in place between the two customization panels.
+/// The existing scene stays in place between the customization panels.
 struct GarageView: View {
     @ObservedObject var session: GameSession
     let back: () -> Void
@@ -15,16 +15,19 @@ struct GarageView: View {
             let height = min(360, max(1, geo.size.height - 68))
             let compact = panel < 225 || height < 300
             VStack(spacing: 8) {
-                header(narrow: width < 605)
+                header(narrow: width < 675)
                 HStack(spacing: 0) {
                     sidePanel(width: panel, height: height, compact: compact) {
                         vehicleAndPaint(width: panel, compact: compact)
                     }
                     Spacer(minLength: 0)
                     sidePanel(width: panel, height: height, compact: compact) {
-                        if garage.tab == .style {
+                        switch garage.tab {
+                        case .style:
                             styling(width: panel, compact: compact)
-                        } else {
+                        case .wraps:
+                            wraps(width: panel, compact: compact)
+                        case .tune:
                             upgrades(compact: compact)
                         }
                     }
@@ -52,7 +55,7 @@ struct GarageView: View {
     }
 
     private func header(narrow: Bool) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: narrow ? 7 : 10) {
             Button(action: back) {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 16, weight: .bold))
@@ -72,6 +75,7 @@ struct GarageView: View {
             HStack(spacing: 3) {
                 tab(.tune, "Tune", "wrench.and.screwdriver.fill", narrow: narrow)
                 tab(.style, "Style", "paintpalette.fill", narrow: narrow)
+                tab(.wraps, "Wraps", "square.stack.3d.up.fill", narrow: narrow)
             }
             .padding(3)
             .background(.black.opacity(0.8), in: Capsule())
@@ -99,7 +103,7 @@ struct GarageView: View {
             }
             .font(.system(size: 12, weight: .black, design: .rounded))
             .tracking(0.7)
-            .frame(width: narrow ? 68 : 102, height: 38)
+            .frame(width: narrow ? 65 : 96, height: 38)
             .foregroundStyle(selected ? NitroTheme.background : .white)
             .background(selected ? NitroTheme.cyan : Color.clear, in: Capsule())
             .contentShape(Capsule())
@@ -231,6 +235,113 @@ struct GarageView: View {
         look[keyPath: key] = option
         garage.set(look, for: session.carStyle)
         session.feedback(.light)
+    }
+
+    private func wraps(width: CGFloat, compact: Bool) -> some View {
+        let look = garage.look(for: session.carStyle)
+        let size = min(29, (width - (compact ? 20 : 28)) / 6 - 8)
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: 3)
+        return VStack(spacing: 0) {
+            section("WRAP", look.wrap.title)
+                .padding(.bottom, 6)
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(GarageLook.Wrap.allCases, id: \.self) { pattern in
+                    let selected = look.wrap == pattern
+                    Button { change(\.wrap, to: pattern) } label: {
+                        VStack(spacing: 3) {
+                            WrapSwatch(paint: session.paint, pattern: pattern, accent: look.accent)
+                                .frame(height: compact ? 19 : 24)
+                            Text(pattern.title)
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .foregroundStyle(selected ? NitroTheme.cyan : .white)
+                        }
+                        .padding(5)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(selected ? NitroTheme.cyan.opacity(0.18) : .white.opacity(0.065),
+                                    in: RoundedRectangle(cornerRadius: 9))
+                        .overlay {
+                            if selected { RoundedRectangle(cornerRadius: 9).strokeBorder(NitroTheme.cyan) }
+                        }
+                    }
+                    .buttonStyle(NitroPressStyle())
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            Spacer(minLength: 7)
+            section("ACCENT", look.accent.rawValue.capitalized)
+            swatches(GarageLook.Accent.allCases, key: \.accent, value: look.accent, size: size) { $0.color }
+            Spacer(minLength: 7)
+            section("PRESETS", session.carStyle.title)
+                .padding(.bottom, 6)
+            HStack(spacing: 6) {
+                ForEach(GarageStyle.slots, id: \.self) { slot in
+                    preset(slot: slot, car: session.carStyle)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func preset(slot: Int, car: CarStyle) -> some View {
+        if let entry = garage.preset(slot: slot, for: car) {
+            let equipped = entry.look == garage.look(for: car) && entry.paint == session.paint
+            Menu {
+                Button {
+                    garage.set(entry.look, for: car)
+                    session.setPaint(entry.paint)
+                } label: {
+                    Label("Load \(entry.paint.title) · \(entry.look.wrap.title)", systemImage: "arrow.down.circle")
+                }
+                .disabled(equipped)
+                Button {
+                    garage.save(slot: slot, for: car, paint: session.paint)
+                    session.feedback(.light)
+                } label: {
+                    Label("Replace with current look", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(equipped)
+                Button(role: .destructive) {
+                    garage.remove(slot: slot, for: car)
+                } label: {
+                    Label("Delete preset", systemImage: "trash")
+                }
+            } label: {
+                VStack(spacing: 4) {
+                    WrapSwatch(paint: entry.paint, pattern: entry.look.wrap, accent: entry.look.accent)
+                        .frame(height: 15)
+                    HStack(spacing: 4) {
+                        Text("0\(slot + 1)")
+                        Image(systemName: "ellipsis")
+                    }
+                    .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                    .foregroundStyle(equipped ? NitroTheme.cyan : .white)
+                }
+                .padding(5)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(.white.opacity(0.085), in: RoundedRectangle(cornerRadius: 9))
+            }
+            .accessibilityLabel("Preset \(slot + 1), \(entry.paint.title), \(entry.look.wrap.title)")
+        } else {
+            Button {
+                garage.save(slot: slot, for: car, paint: session.paint)
+                session.feedback(.light)
+            } label: {
+                VStack(spacing: 3) {
+                    Image(systemName: "plus")
+                    Text("Save \(slot + 1)")
+                }
+                .font(.system(size: 11, weight: .bold, design: .rounded))
+                .foregroundStyle(.white.opacity(0.8))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 9))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 9)
+                        .strokeBorder(.white.opacity(0.3), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
+            }
+            .buttonStyle(NitroPressStyle())
+            .accessibilityLabel("Save current paint and style to preset \(slot + 1)")
+        }
     }
 
     private func picker<Value: Hashable & RawRepresentable>(_ choices: [Value],
@@ -370,5 +481,63 @@ struct GarageView: View {
             .disabled(!available)
         }
         .frame(minHeight: 56, maxHeight: .infinity)
+    }
+}
+
+/// Draw small previews from the paint and accent without rendering a second
+/// car or decoding any textures when the selected color changes.
+private struct WrapSwatch: View {
+    let paint: CarPaint
+    let pattern: GarageLook.Wrap
+    let accent: GarageLook.Accent
+
+    var body: some View {
+        let base = Color(uiColor: paint.color)
+        let ink = Color(uiColor: accent.color)
+        return Canvas { context, size in
+            let w = size.width, h = size.height
+            let full = Path(CGRect(origin: .zero, size: size))
+            context.fill(full, with: .color(base))
+            func band(_ x: CGFloat, _ width: CGFloat, slope: CGFloat = 0) {
+                var line = Path()
+                line.move(to: CGPoint(x: (x + slope) * w, y: 0))
+                line.addLine(to: CGPoint(x: (x + slope + width) * w, y: 0))
+                line.addLine(to: CGPoint(x: (x + width) * w, y: h))
+                line.addLine(to: CGPoint(x: x * w, y: h))
+                line.closeSubpath()
+                context.fill(line, with: .color(ink))
+            }
+            switch pattern {
+            case .stock: break
+            case .twin:
+                band(0.29, 0.16)
+                band(0.55, 0.16)
+            case .offset:
+                band(0.18, 0.22)
+                band(0.45, 0.05)
+            case .slash:
+                band(0.08, 0.075, slope: 0.32)
+                band(0.21, 0.29, slope: 0.32)
+            case .fade:
+                context.fill(full, with: .linearGradient(Gradient(colors: [base, ink]),
+                    startPoint: .zero, endPoint: CGPoint(x: w, y: h)))
+            case .grid:
+                let cell = h / 3
+                var squares = Path()
+                for i in 0..<16 {
+                    for j in 0..<3 where (i + j).isMultiple(of: 2) {
+                        squares.addRect(CGRect(x: w - CGFloat(i + 1) * cell, y: CGFloat(j) * cell,
+                                               width: cell, height: cell))
+                    }
+                }
+                context.fill(squares, with: .linearGradient(Gradient(colors: [ink.opacity(0), ink]),
+                    startPoint: .zero, endPoint: CGPoint(x: w * 0.65, y: 0)))
+            }
+        }
+        .overlay(LinearGradient(colors: [.white.opacity(0.3), .clear, .black.opacity(0.32)],
+                                startPoint: .top, endPoint: .bottom))
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.2)) }
+        .accessibilityHidden(true)
     }
 }

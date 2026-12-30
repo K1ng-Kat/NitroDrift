@@ -143,7 +143,7 @@ jobs:
             echo "Missing simulator signal $1"
             return 1
           }
-          for screen in settings reverse map mapgate garage custom levels challenge cleared home career events tour photo; do
+          for screen in settings reverse map mapgate garage custom wraps levels challenge cleared medals ghost home career events dispatch pickup delivery paid tour photo; do
             wait_for_capture "$screen-ready"
             sleep 1
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/pbr-live-$screen.png"

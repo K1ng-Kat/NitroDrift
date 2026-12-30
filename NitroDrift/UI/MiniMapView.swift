@@ -36,7 +36,7 @@ struct MiniMapView: View {
             }
 
             let goal = session.destination.map { map.point($0.x,$0.z) }
-            let exploring = session.mode == .freeRide && expanded
+            let exploring = session.mode == .freeRide && session.delivery == nil && expanded
             if let route = session.route {
                 var trace = Path()
                 trace.move(to: car)
@@ -58,7 +58,7 @@ struct MiniMapView: View {
             }
             if let goal {
                 let pin = circle(goal, expanded ? 7 : 4)
-                context.fill(pin, with: .color(.orange))
+                context.fill(pin, with: .color(session.delivery?.pickup == true ? NitroTheme.lime : NitroTheme.orange))
                 if expanded { context.stroke(pin, with: .color(.white), lineWidth: 2) }
             }
             if exploring {

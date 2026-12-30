@@ -30,6 +30,8 @@ final class DrivingWorld {
     private var brakeLights: [SCNMaterial] = []
     private var wheelNodes: [SCNNode] = []
     private let rivalGhost = SCNNode()
+    private let personalGhost = GhostProjection()
+    private let deliveryBeacon = DeliveryBeacon()
 
     private var dynamics = CarDynamics()
     private var positionX = 0.0
@@ -97,6 +99,9 @@ final class DrivingWorld {
             streets.reset(mode: session.mode, session: session)
         }
 
+        if reset || lastPhase != session.phase {
+            personalGhost.reset(session)
+        }
         if lastPhase != session.phase {
             lastPhase = session.phase
             // start(), goToMenu() and pause already clear old inputs. Keep
@@ -118,11 +123,15 @@ final class DrivingWorld {
 
         if session.phase == .driving && !session.isPaused && !stageOnly {
             simulate(delta, session: session)
+            personalGhost.advance(session, source: vehicleVisual, scene: scene,
+                                  x: positionX, z: positionZ, heading: heading)
         } else {
+            personalGhost.hide()
             nitroFlames.forEach { $0.isHidden = true }
             tireSpray.update(wet: false, speed: 0, quality: session.graphicsQuality)
         }
 
+        deliveryBeacon.update(session, scene: scene, x: positionX, z: positionZ)
         if session.mode == .online && session.phase == .driving && OnlineRacing.shared.connected,
            let rival = OnlineRacing.shared.remoteState {
             rivalGhost.isHidden = false
@@ -397,6 +406,11 @@ final class DrivingWorld {
         if session.mode == .online {
             OnlineRacing.shared.sendPosition(x: positionX, z: positionZ, heading: heading,
                                              speed: velocity, checkpoint: session.raceCheckpoint, dt: dt)
+        }
+        if (hitWall || impact > 0), let run = session.delivery, run.clean, !run.pickup,
+           run.job.service == .fragile {
+            session.delivery?.clean = false
+            session.notice("Cargo bumped  •  Base pay still available")
         }
         session.observeStreets(x: positionX, z: positionZ, speed: velocity)
         session.updateSprint(delta: dt, meters: velocity * dt)

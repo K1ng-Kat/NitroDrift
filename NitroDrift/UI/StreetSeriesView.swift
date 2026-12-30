@@ -26,6 +26,9 @@ struct StreetSeriesView: View {
     let back: () -> Void
 
     @State private var chapter = 0
+    private var stars: Int {
+        StreetLevel.all.reduce(0) { $0 + $1.stars(session.bestTimes[String($1.id)]) }
+    }
 
     private func stages(_ index: Int) -> ArraySlice<StreetLevel> {
         StreetLevel.all.dropFirst(index * StreetLevel.perChapter).prefix(StreetLevel.perChapter)
@@ -47,8 +50,15 @@ struct StreetSeriesView: View {
                     .accessibilityLabel("Back to main menu")
                     Text("STREET SERIES").font(.system(size: 22, weight: .black, design: .rounded)).italic()
                     Spacer()
-                    Text("\(session.bestTimes.count) / \(StreetLevel.all.count) CLEARED")
-                        .foregroundStyle(NitroTheme.cyan)
+                    Button { session.ghostEnabled.toggle() } label: {
+                        Label(session.ghostEnabled ? "Ghost on" : "Ghost off", systemImage: "car.2.fill")
+                            .font(.system(size: 12, weight: .heavy, design: .rounded))
+                            .padding(.horizontal, 12).frame(height: 38)
+                            .background(.white.opacity(0.10), in: Capsule())
+                            .foregroundStyle(session.ghostEnabled ? NitroTheme.cyan : Color.white.opacity(0.68))
+                    }.buttonStyle(NitroPressStyle())
+                    Label("\(stars)/\(StreetLevel.all.count * 3)", systemImage: "star.fill")
+                        .foregroundStyle(NitroTheme.gold)
                         .font(.system(size: 13, weight: .black, design: .monospaced))
                 }
                 HStack(spacing: gap) {
@@ -109,13 +119,17 @@ struct StreetSeriesView: View {
                     .italic()
                     .foregroundStyle(available ? NitroTheme.cyan : .white.opacity(0.38))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(level.title).font(.system(size: compact ? 14 : 17, weight: .black, design: .rounded))
+                    HStack(spacing: 6) {
+                        Text(level.title).font(.system(size: compact ? 14 : 17, weight: .black, design: .rounded))
+                        if best != nil { StageStars(count: level.stars(best), size: compact ? 9 : 11) }
+                    }
                     Text("\(level.objective) in \(level.seconds) s")
                         .font(.system(size: compact ? 11 : 13, weight: .medium, design: .rounded))
                         .foregroundStyle(.white.opacity(0.82))
                     HStack(spacing: 8) {
                         Text("\(level.reward) CR").foregroundStyle(NitroTheme.orange)
-                        if let best { Text(String(format: "BEST %.1f s", best)).foregroundStyle(NitroTheme.cyan) }
+                        if let best { Text(String(format: "PB %.1fs", best)).foregroundStyle(NitroTheme.cyan) }
+                        Text("3★ \(level.goldTime)s").foregroundStyle(NitroTheme.gold)
                     }
                     .font(.system(size: 11, weight: .bold, design: .monospaced))
                 }

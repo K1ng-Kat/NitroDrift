@@ -136,15 +136,25 @@ enum VehicleFinish {
         m.setValue(0.0, forKey: "ndAtlas")
         m.setValue(Float(0), forKey: "ndNightBrake")
         m.setValue(Float(0), forKey: "ndSoftness")
+        m.setValue(NSValue(scnVector4: SCNVector4(Float(0), 0, 0, 0)), forKey: "ndLivery")
         recolor(m, color)
         return m
     }
 
     static func recolor(_ material: SCNMaterial, _ color: UIColor) {
+        material.setValue(NSValue(scnVector3: pigment(color)), forKey: "ndPigment")
+    }
+
+    static func applyWrap(_ material: SCNMaterial, look: GarageLook) {
+        let color = pigment(look.accent.color)
+        let livery = SCNVector4(color.x, color.y, color.z, Float(look.wrap.rawValue))
+        material.setValue(NSValue(scnVector4: livery), forKey: "ndLivery")
+    }
+
+    private static func pigment(_ color: UIColor) -> SCNVector3 {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
         color.getRed(&r, green: &g, blue: &b, alpha: &alpha)
-        let linear = SCNVector3(pow(Float(r), 2.2), pow(Float(g), 2.2), pow(Float(b), 2.2))
-        material.setValue(NSValue(scnVector3: linear), forKey: "ndPigment")
+        return SCNVector3(pow(Float(r), 2.2), pow(Float(g), 2.2), pow(Float(b), 2.2))
     }
 
     /// Each bundled car combines the colored body panels, stripes, trim and
@@ -166,6 +176,7 @@ enum VehicleFinish {
     private static let lacquer = """
     #pragma arguments
     float3 ndPigment;
+    float4 ndLivery;
     float4x4 ndChassis;
     float ndAtlas;
     float ndNightBrake;
@@ -182,6 +193,11 @@ enum VehicleFinish {
         ndChroma *= 1.0 - smoothstep(0.23, 0.47, ndSource.r);
     }
     float ndPanel = ndAtlas < 0.5 ? 1.0 : smoothstep(0.048, 0.135, ndChroma);
+    // The GT's factory stripes have their own white faces over the red body.
+    // Include these in the wrap without changing the original stock finish.
+    if (ndLivery.w > 0.5 && ndAtlas == 1.0 && abs(ndBody.x) < 0.205 && ndBody.y > 0.70) {
+        ndPanel = max(ndPanel, smoothstep(0.20, 0.45, min(ndSource.g, ndSource.b)));
+    }
     // Red lenses on these two atlases share the exact pigment of the body.
     // Bound their housings in the normalized chassis frame (metres).
     float2 ndLens = float2(abs(ndBody.x), ndBody.y);
@@ -200,11 +216,39 @@ enum VehicleFinish {
     float ndSpray = ndParticle(floor(ndBody * float3(39.0, 138.0, 109.0))).y;
     float ndDust = ndSides * (1.0 - smoothstep(0.26, 0.66, ndBody.y - ndSpray * 0.088));
     ndDust *= 0.26 + ndSpray * 0.22 + ndSpeck.z * 0.18 * ndClose;
-    float3 ndBase = ndPigment * (0.29 + 0.16 * max(ndSource.r, ndSource.g)) + ndFlake * 0.045;
+    // Project the graphics through the chassis in metres, so stripes stay
+    // continuous across UV seams. All modes share this one material program.
+    float ndInk = 0.0;
+    if (ndLivery.w > 0.5) {
+        if (ndLivery.w < 3.5) {
+            float ndBand = abs(abs(ndBody.x) - 0.18) - 0.12;
+            float ndAA = 0.5 * fwidth(ndBody.x);
+            if (ndLivery.w > 2.5) {
+                float ndAxis = dot(ndBody, float3(0.92, 1.10, 0.51)) + 0.475;
+                float ndSlant = (fract(ndAxis / 1.54) - 0.5) * 1.54;
+                ndBand = min(abs(ndSlant) - 0.218, abs(ndSlant + 0.36) - 0.052);
+                ndAA = 0.5 * fwidth(ndAxis);
+            } else if (ndLivery.w > 1.5) {
+                ndBand = min(abs(ndBody.x + 0.32) - 0.16, abs(ndBody.x + 0.05) - 0.042);
+            }
+            ndAA = clamp(ndAA, 0.001, 0.11);
+            ndInk = 1.0 - smoothstep(-ndAA, ndAA, ndBand);
+        } else if (ndLivery.w < 4.5) {
+            ndInk = smoothstep(-0.74, 1.35, dot(ndBody, float3(1.3, -1.0, 0.42)) + 0.52);
+        } else {
+            float2 ndTile = float2(ndBody.x + 0.35 * ndBody.y, ndBody.z - ndBody.y) / 0.245;
+            float2 ndFeather = clamp(0.25 * fwidth(ndTile), float2(0.003), float2(0.24));
+            float2 ndCheck = smoothstep(-ndFeather, ndFeather, abs(fract(ndTile * 0.5) - 0.5) - 0.25);
+            ndInk = (ndCheck.x + ndCheck.y - 2.0 * ndCheck.x * ndCheck.y)
+                  * smoothstep(-1.12, 0.45, ndBody.z);
+        }
+    }
+    float3 ndBase = mix(ndPigment, ndLivery.rgb, ndInk)
+                  * (0.29 + 0.16 * max(ndSource.r, ndSource.g) + 0.23 * ndInk) + ndFlake * 0.045;
     float3 ndDirt = float3(0.105, 0.073, 0.044) * (0.70 + ndSpray * 0.60);
     _surface.diffuse.rgb = mix(ndSource, mix(ndBase, ndDirt, ndDust), ndPanel);
     _surface.roughness = mix(_surface.roughness, mix(0.235 - 0.10 * ndFlake, 0.86, ndDust), ndPanel);
-    _surface.metalness = mix(_surface.metalness, (0.69 + ndFlake * 0.30) * (1.0 - ndDust), ndPanel);
+    _surface.metalness = mix(_surface.metalness, (0.69 + ndFlake * 0.30 - 0.32 * ndInk) * (1.0 - ndDust), ndPanel);
     float3 ndRelief = (scn_node.modelViewTransform * float4(ndSpeck * 2.0 - 1.0, 0.0)).xyz;
     // The flakes perturb the metallic substrate, not the smooth varnish above it.
     _surface.clearCoatNormal = normalize(_surface.normal + ndRelief * ndClose * 0.003);

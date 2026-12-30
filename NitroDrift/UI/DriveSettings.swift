@@ -93,6 +93,8 @@ struct DriveSettings: View {
     @ViewBuilder private var driving: some View {
         Toggle("Easy Drive · auto accelerate", isOn: Binding(get: { session.easyDrive }, set: session.setEasyDrive))
         Toggle("Handling assist", isOn: Binding(get: { session.handlingAssist }, set: session.setAssist))
+        Toggle("Race your best ghost", isOn: $session.ghostEnabled)
+        caption("Replay your fastest clean finish in Street Series, Sprint, City Tour and Speed Traps. Resets skip recording.")
         Toggle("Haptic feedback", isOn: Binding(get: { session.hapticsEnabled }, set: session.setHaptics))
         Picker("Speedometer", selection: $session.useMPH) {
             Text("km/h").tag(false)

@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-enum GamePhase { case menu, driving, garage, settings, events, levels, career, leaderboard }
+enum GamePhase { case menu, driving, garage, settings, events, levels, career, leaderboard, dispatch }
 
 enum StreetTimeOfDay: String, CaseIterable, Identifiable {
     case sunset = "Golden Hour"
@@ -119,6 +119,16 @@ struct RaceResult: Identifiable {
 }
 
 final class GameSession: ObservableObject {
+    @Published var delivery: DeliveryRun?
+    @Published var deliveryRecords: [String: DeliveryRecord] = {
+        guard let saved = UserDefaults.standard.data(forKey: "dispatch.log.v1") else { return [:] }
+        return (try? JSONDecoder().decode([String: DeliveryRecord].self, from: saved)) ?? [:]
+    }()
+    @Published var dispatchOpen = false
+    @Published var ghostEnabled = UserDefaults.standard.object(forKey: "personalGhost") as? Bool ?? true {
+        didSet { store.set(ghostEnabled, forKey: "personalGhost") }
+    }
+    private(set) var previousBest: Double?
     @Published var pin: StreetPoint?
     @Published var route: StreetRoute?
     @Published var toast: String?
@@ -258,6 +268,9 @@ final class GameSession: ObservableObject {
     }
 
     func start(_ selection: DriveMode) {
+        previousBest = selection == .series ? bestTimes[String(currentLevel.id)] : eventTimes[selection.rawValue]
+        dispatchOpen = false
+        delivery = nil
         resetMap()
         isDriveReady = false
         mode = selection
@@ -487,12 +500,15 @@ final class GameSession: ObservableObject {
     func togglePause() {
         guard phase == .driving && raceResult == nil else { return }
         isMapOpen = false
+        dispatchOpen = false
         photoMode = false
         isPaused.toggle(); input.clear()
     }
 
     func goToMenu() {
         Career.shared.flush()
+        dispatchOpen = false
+        delivery = nil
         photoMode = false
         route = nil
         pin = nil
@@ -505,6 +521,7 @@ final class GameSession: ObservableObject {
     }
 
     func resetCar() {
+        if delivery?.pickup == false { cancelDelivery() }
         resetMap()
         refreshRoute()
         lastSlide = -10

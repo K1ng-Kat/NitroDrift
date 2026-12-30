@@ -529,7 +529,8 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        let size = CGSize(width: 512, height: 64 * CityArchitecture.signs.count)
+        let panels = CityArchitecture.Panel.allCases
+        let size = CGSize(width: 512, height: CityArchitecture.Panel.quay.row + 128)
         let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
             UIColor.black.setFill()
             context.fill(CGRect(origin: .zero, size: size))
@@ -552,10 +553,165 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
                 label.draw(at: .zero)
                 cg.restoreGState()
             }
+            let painter = StreetArt(cg: context.cgContext)
+            for panel in panels { painter.draw(panel) }
         }
         guard let cg = image.cgImage else { return nil }
         return try? MTKTextureLoader(device: gpu).newTexture(cgImage: cg, options: [
             .SRGB: false, .generateMipmaps: true, .origin: MTKTextureLoader.Origin.topLeft
         ])
+    }
+}
+
+// Rasterise the district art once at city preparation. The corner screens,
+// blade signs and white labels then use the same texture and draw calls.
+private struct StreetArt {
+    let cg: CGContext
+    private let ink = 0x0b0925, white = 0xfff5db, cyan = 0x40f1ff, pink = 0xff2164
+
+    private func color(_ rgb: Int) -> UIColor {
+        UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                blue: CGFloat(rgb & 255) / 255, alpha: 1)
+    }
+
+    private func rect(_ rgb: Int, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) {
+        cg.setFillColor(color(rgb).cgColor)
+        cg.fill(CGRect(x: x, y: y, width: w, height: h))
+    }
+
+    private func disc(_ rgb: Int, _ x: CGFloat, _ y: CGFloat, _ r: CGFloat) {
+        cg.setFillColor(color(rgb).cgColor)
+        cg.fillEllipse(in: CGRect(x: x-r, y: y-r, width: r*2, height: r*2))
+    }
+
+    private func shape(_ rgb: Int, _ points: [(CGFloat, CGFloat)]) {
+        cg.setFillColor(color(rgb).cgColor)
+        cg.beginPath()
+        cg.addLines(between: points.map { CGPoint(x: $0.0, y: $0.1) })
+        cg.closePath()
+        cg.fillPath()
+    }
+
+    private func type(_ text: String, _ rgb: Int, _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat,
+                      slanted: Bool = false) {
+        let label = NSAttributedString(string: text, attributes: [
+            .font: UIFont.systemFont(ofSize: 88, weight: .black), .foregroundColor: color(rgb)
+        ])
+        let size = label.size()
+        cg.saveGState()
+        cg.translateBy(x: x, y: y)
+        if slanted {
+            cg.concatenate(CGAffineTransform(a: 1, b: 0, c: -0.17, d: 1, tx: h * 0.085, ty: 0))
+        }
+        cg.scaleBy(x: w / size.width, y: h / size.height)
+        label.draw(at: .zero)
+        cg.restoreGState()
+    }
+
+    func draw(_ panel: CityArchitecture.Panel) {
+        cg.saveGState()
+        defer { cg.restoreGState() }
+        cg.translateBy(x: 0, y: CGFloat(panel.row))
+        cg.clip(to: CGRect(x: 0, y: 0, width: 512, height: panel.vertical ? 128 : 192))
+        rect(ink, 0, 0, 512, 192)
+        switch panel {
+        case .apex:
+            disc(pink, 367, 97, 91)
+            for y in stride(from: 97, through: 157, by: 15) { rect(ink, 244, CGFloat(y), 268, 6) }
+            shape(cyan, [(218,136),(241,103),(302,94),(338,65),(408,65),(449,89),(490,89),(487,136)])
+            shape(ink, [(312,94),(342,71),(374,71),(361,94)])
+            shape(ink, [(370,94),(382,71),(404,71),(438,90)])
+            shape(white, [(241,103),(490,89),(489,98),(229,121)])
+            shape(ink, [(309,122),(399,109),(391,127)])
+            rect(ink, 455, 75, 42, 8)
+            rect(ink, 472, 78, 9, 16)
+            for x: CGFloat in [278, 439] {
+                disc(ink, x, 132, 27)
+                disc(white, x, 132, 17)
+                disc(ink, x, 132, 12)
+                disc(pink, x, 132, 5)
+            }
+            rect(cyan, 15, 164, 475, 4)
+            type("APEX", white, 19, 24, 202, 136, slanted: true)
+            rect(pink, 30, 29, 200, 8)
+        case .sunset:
+            rect(0x361273, 0, 0, 512, 192)
+            disc(0xffb242, 378, 98, 84)
+            for i in 0..<6 {
+                rect(i < 3 ? pink : 0x361273, 292, 64 + CGFloat(i) * 12, 172, CGFloat(i + 2))
+            }
+            shape(ink, [(0,164),(174,125),(202,140),(302,84),(368,139),(442,91),(512,124),(512,192),(0,192)])
+            shape(cyan, [(255,111),(302,84),(368,139),(301,96)])
+            shape(pink, [(370,142),(442,91),(512,124),(441,101)])
+            type("AFTER", white, 31, 8, 220, 92, slanted: true)
+            type("DARK", 0xff5089, 18, 80, 220, 106, slanted: true)
+        case .orbit:
+            rect(0x121332, 0, 0, 512, 192)
+            for i in 0..<58 { disc(white, CGFloat(i * 47 % 512), CGFloat(i * i * 29 % 192), 2) }
+            disc(0xffc04c, 385, 93, 74)
+            disc(0xac432a, 406, 111, 54)
+            cg.saveGState()
+            cg.translateBy(x: 384, y: 94)
+            cg.rotate(by: -0.43)
+            cg.setStrokeColor(color(white).cgColor)
+            cg.setLineWidth(9)
+            cg.strokeEllipse(in: CGRect(x: -122, y: -15, width: 244, height: 38))
+            cg.restoreGState()
+            type("ORBIT", white, 13, 28, 253, 130)
+            rect(0xffc04c, 21, 32, 238, 5)
+            rect(0xffc04c, 21, 152, 238, 5)
+        case .tach:
+            rect(0x351014, 0, 0, 512, 192)
+            for i in 0...18 {
+                cg.saveGState()
+                cg.translateBy(x: 371, y: 149)
+                cg.rotate(by: CGFloat(i - 9) * .pi / 18)
+                rect(i > 12 ? 0xff3624 : white, -5, -126, 10, i.isMultiple(of: 3) ? 42 : 22)
+                cg.restoreGState()
+            }
+            shape(0xff3624, [(359,139),(459,63),(381,156)])
+            disc(white, 371, 149, 15)
+            type("RPM", white, 19, 21, 209, 140, slanted: true)
+            rect(0xff3624, 5, 154, 208, 11)
+        case .rail:
+            rect(0x062439, 0, 0, 512, 192)
+            for i in 0..<5 {
+                let y = CGFloat(10 + i * 18)
+                shape(0x146cbf, [(122,y+88),(512,y),(512,y+6),(122,y+93)])
+            }
+            shape(cyan, [(211,148),(317,77),(512,27),(512,131)])
+            shape(ink, [(277,117),(325,84),(512,39),(512,83)])
+            shape(white, [(188,164),(238,133),(512,89),(512,143)])
+            shape(0x1470c7, [(310,153),(349,127),(512,107),(512,135)])
+            type("EXPRESS", white, 23, 7, 255, 101, slanted: true)
+            rect(cyan, 0, 173, 512, 7)
+        case .ocean:
+            rect(0x083046, 0, 0, 512, 192)
+            disc(0xff9730, 364, 89, 78)
+            for i in 0..<3 {
+                rect(ink, 308 + CGFloat(i) * 43, 67, 38, 32)
+            }
+            rect(ink, 280, 37, 23, 62)
+            shape(ink, [(251,104),(475,104),(432,151),(275,151)])
+            for i in 0..<8 { disc(cyan, 267 + CGFloat(i) * 31, 157, 16) }
+            rect(cyan, 253, 155, 259, 37)
+            type("BAY", white, 22, 2, 199, 96)
+            type("04", 0xffa239, 22, 73, 199, 120)
+        default:
+            // Rotate the backing strip, keeping each letter itself upright
+            // when read from either direction down the street.
+            cg.translateBy(x: 0, y: 128)
+            cg.rotate(by: -.pi / 2)
+            let text = String(describing: panel).uppercased()
+            rect(panel.accent, 6, 8, 116, 496)
+            rect(ink, 13, 15, 102, 482)
+            rect(panel.accent, 29, 27, 70, 10)
+            rect(panel.accent, 29, 475, 70, 10)
+            let step = 416 / CGFloat(text.count)
+            for (i, letter) in text.enumerated() {
+                let y = 48 + CGFloat(i) * step
+                type(String(letter), i == 0 ? panel.accent : white, 25, y - step * 0.1, 78, step * 1.2)
+            }
+        }
     }
 }

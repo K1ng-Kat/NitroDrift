@@ -114,7 +114,7 @@ struct DrivingHUD: View {
                     VStack {
                         if let message = session.toast {
                             Label(message,systemImage:"sparkles").foregroundStyle(.white)
-                                .padding(.horizontal,14).frame(height:34)
+                                .lineLimit(1).minimumScaleFactor(0.70).padding(.horizontal,14).frame(height:34)
                                 .background(NitroTheme.background.opacity(0.92), in: Capsule())
                                 .overlay { Capsule().strokeBorder(NitroTheme.orange) }
                         }
@@ -125,57 +125,47 @@ struct DrivingHUD: View {
                 }
                 if session.isPaused && !session.photoMode {
                     Color.black.opacity(0.85).ignoresSafeArea()
-                    GlassPanel {
-                        VStack(spacing: 12) {
-                            if let result = session.raceResult {
-                                Text(result.title)
-                                    .font(.system(size: 23, weight: .black, design: .rounded))
-                                Text(session.eventSummary(result) + "  •  +\(result.reward) CR")
-                                    .font(.system(size: 13, weight: .bold, design: .monospaced))
-                                    .foregroundStyle(NitroTheme.cyan)
-                                    .lineLimit(1).minimumScaleFactor(0.75)
-                                if session.mode == .series && result.won &&
-                                    session.currentLevel.id < StreetLevel.all.count {
-                                    NitroButton(title: "Next level", symbol: "arrow.right", highlighted: true) {
-                                        session.startLevel(StreetLevel.all[session.currentLevel.id])
-                                    }
-                                }
-                                NitroButton(title: "Race again", symbol: "arrow.clockwise",
-                                            highlighted: session.mode != .series || !result.won) {
-                                    if session.mode == .online {
-                                        session.goToMenu()
-                                        session.phase = .leaderboard
-                                    } else { session.start(session.mode) }
-                                }
-                            } else {
-                                HStack {
-                                    Text("PAUSED").italic()
-                                        .font(.system(size: 24,weight:.black))
-                                    Spacer()
-                                    Button { session.photoMode = true } label: {
-                                        Label("Photo",systemImage:"camera.fill")
-                                            .font(.system(size:13,weight:.bold))
-                                            .frame(height:42).padding(.horizontal,10)
-                                            .background(.white.opacity(0.1),in:Capsule())
-                                    }.buttonStyle(NitroPressStyle())
-                                }
-                                NitroButton(title: "Resume", symbol: "play.fill", highlighted: true) {
-                                    session.togglePause()
-                                }
-                                NitroButton(title: "Restart", symbol: "arrow.clockwise") {
-                                    session.start(session.mode)
-                                }
-                            }
-                            NitroButton(title: "Main menu", symbol: "house.fill") {
-                                session.goToMenu()
-                            }
-                        }
-                        .frame(width: 224)
+                    if let result = session.raceResult {
+                        FinishView(session: session, result: result)
+                    } else if session.dispatchOpen {
+                        DispatchBoard(session: session) { session.dispatchOpen = false }
+                    } else {
+                        pauseMenu
                     }
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.19), value: session.isMapOpen)
+        }
+    }
+
+    private var pauseMenu: some View {
+        GlassPanel {
+            VStack(spacing: 10) {
+                HStack {
+                    Text("PAUSED").italic().font(.system(size: 24,weight:.black))
+                    Spacer()
+                    Button { session.photoMode = true } label: {
+                        Label("Photo",systemImage:"camera.fill").font(.system(size:13,weight:.bold))
+                            .frame(height:42).padding(.horizontal,10)
+                            .background(.white.opacity(0.1),in:Capsule())
+                    }.buttonStyle(NitroPressStyle())
+                }
+                NitroButton(title:"Resume", symbol:"play.fill", highlighted:true, minimumHeight:44) {
+                    session.togglePause()
+                }
+                if session.mode == .freeRide {
+                    NitroButton(title:"Dispatch",symbol:"shippingbox.fill",minimumHeight:44) {
+                        session.openDispatch()
+                    }
+                }
+                NitroButton(title:"Restart",symbol:"arrow.clockwise", minimumHeight:44) {
+                    session.start(session.mode)
+                }
+                NitroButton(title:"Main menu",symbol:"house.fill",minimumHeight:44) {
+                    session.goToMenu()
+                }
+            }.frame(width:224)
         }
     }
 
@@ -224,7 +214,18 @@ struct DrivingHUD: View {
             .buttonStyle(NitroPressStyle())
             .accessibilityLabel("Open city map, " + session.district)
 
-            if session.mode != .freeRide {
+            if let run = session.delivery {
+                VStack(alignment:.trailing,spacing:2) {
+                    Text(run.pickup ? "PICKUP" : "\(run.secondsLeft(session.raceElapsed)) SEC")
+                        .foregroundStyle(run.pickup ? NitroTheme.lime : NitroTheme.orange)
+                        .font(.system(size:compact ? 14 : 18,weight:.black,design:.monospaced))
+                    Text(run.pickup ? run.job.service.rawValue.uppercased() : "DROP \(run.index)/\(run.job.stops.count - 1)")
+                        .font(.system(size:10,weight:.bold,design:.monospaced))
+                }
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .padding(.horizontal,8).padding(.vertical,6)
+                .background(.black.opacity(0.72),in:RoundedRectangle(cornerRadius:9))
+            } else if session.mode != .freeRide {
                 VStack(alignment: .trailing, spacing: 1) {
                     Text(String(format: "%.1f SEC", session.sprintTime))
                         .font(.system(size: compact ? 15 : 22, weight: .black, design: .monospaced))

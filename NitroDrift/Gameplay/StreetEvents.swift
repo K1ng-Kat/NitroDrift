@@ -32,7 +32,7 @@ extension GameSession {
 
     var destination: StreetPoint? {
         if let site = currentSite { return StreetPoint(site) }
-        if mode == .freeRide { return pin }
+        if mode == .freeRide { return delivery?.stop.point ?? pin }
         if mode == .circuit || mode == .online, StreetSystems.checkpoints.indices.contains(raceCheckpoint) {
             let p = StreetSystems.checkpoints[raceCheckpoint]
             return StreetPoint(p.0, p.1)
@@ -42,12 +42,12 @@ extension GameSession {
 
     var destinationName: String {
         if let site = currentSite { return site.name }
-        if mode == .freeRide { return pinName }
+        if mode == .freeRide { return delivery?.stop.name ?? pinName }
         return "Gate \(raceCheckpoint+1)"
     }
 
     func navigate(to point: StreetPoint?, name: String = "Waypoint") {
-        guard mode == .freeRide else { return }
+        guard mode == .freeRide, delivery == nil else { return }
         pin = point?.snapped
         pinName = name
         refreshRoute()
@@ -73,8 +73,9 @@ extension GameSession {
         if toast != nil && raceElapsed >= hideNoticeAt { toast = nil }
         if mode == .driftRush && multiplier != 1 && raceElapsed - lastSlide > 2 { multiplier = 1 }
         guard mode == .freeRide || mode == .tour || mode == .speedTraps else { return }
+        if delivery != nil { checkDelivery(x: x, z: z) }
         // Trigger across the whole road at any frame rate, including at high speed.
-        if mode == .freeRide, let target = pin, hypot(target.x - x, target.z - z) < 16 {
+        if mode == .freeRide, delivery == nil, let target = pin, hypot(target.x - x, target.z - z) < 16 {
             pin = nil
             route = nil
             notice("Arrived  /  " + pinName)
@@ -88,6 +89,11 @@ extension GameSession {
             UserDefaults.standard.set(Array(discovered), forKey: "visitedCitySites")
             let prize = discovered.count == CitySite.allCases.count ? 1000 : 250
             earn(prize, reputation: 60)
+            if toast != nil && (delivery != nil || hideNoticeAt - raceElapsed > 2.4) {
+                notice((toast ?? "") + "  •  +\(prize) CR discovery")
+                hideNoticeAt = raceElapsed + 4
+                return
+            }
             notice("\(site.name)   +\(prize) CR")
         } else {
             guard site == currentSite else { return }

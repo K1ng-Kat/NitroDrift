@@ -58,6 +58,22 @@ struct DriveHome: View {
                         }.buttonStyle(NitroPressStyle()).accessibilityLabel("Settings")
                     }
                     Spacer(minLength: 4)
+                    Button {
+                        navigate(.dispatch)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "shippingbox.fill")
+                            Text("DISPATCH").font(.system(size: 15, weight: .black)).italic()
+                            Spacer(minLength: 0)
+                            Text("\(session.deliveryRecords.count)/\(DeliveryJob.all.count)")
+                                .font(.system(size: 12, weight: .black, design: .monospaced))
+                        }
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .foregroundStyle(NitroTheme.lime)
+                        .padding(.horizontal, 14).frame(height: tight ? 40 : 46)
+                        .background(NitroTheme.background.opacity(0.93), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(NitroTheme.lime.opacity(0.68)) }
+                    }.buttonStyle(NitroPressStyle())
                     profile
                     Button {
                         session.start(.freeRide)
@@ -212,7 +228,10 @@ struct StreetEventsView: View {
                 HStack {
                     Text("\(e.reward.formatted()) CR").foregroundStyle(color)
                     Spacer(minLength: 3)
-                    if best > 0 { Text(String(format: "PB %.1fs", best)) }
+                    if best > 0 {
+                        if session.ghostEnabled && PersonalGhost.hasRecord(mode) { Image(systemName: "car.2.fill") }
+                        Text(String(format: "PB %.1fs", best))
+                    }
                     Image(systemName: "play.fill")
                 }.font(.system(size: 11, weight: .black, design: .monospaced)).lineLimit(1)
             }

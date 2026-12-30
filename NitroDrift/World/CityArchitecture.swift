@@ -21,6 +21,30 @@ final class CityArchitecture {
         "ROAST", "PIER", "BAKERY", "CINEMA", "HIFI", "FOUNDRY", "FLUX", "BAY 04"
     ]
     static let signs = shops + CitySite.allCases.map { $0.name.uppercased() }
+
+    /// Posters and vertical shop signs share the existing 512 px wide atlas.
+    /// Plain type uses row indices. A negative sign parameter points at the
+    /// first pixel row of a full-colour panel, including its reflected face.
+    enum Panel: Int, CaseIterable {
+        case apex, sunset, orbit, tach, rail, ocean
+        case neon, hifi, hotel, club, turbo, diner, nova, quay
+
+        var vertical: Bool { rawValue >= Panel.neon.rawValue }
+        var row: Int {
+            let count = Panel.neon.rawValue
+            return CityArchitecture.signs.count * 64 + min(count, rawValue) * 192 + max(0, rawValue - count) * 128
+        }
+        var accent: Int {
+            switch self {
+            case .apex, .neon: return 0xff297f
+            case .sunset, .club: return 0xbf59ff
+            case .orbit, .hotel: return 0xffc054
+            case .tach, .turbo, .diner: return 0xff572f
+            case .rail, .nova, .hifi: return 0x18d1ff
+            case .ocean, .quay: return 0xff931f
+            }
+        }
+    }
     private struct Streetscape {
         let colors: [Int]
         let stores: [Int]
@@ -73,7 +97,9 @@ final class CityArchitecture {
             if buildings {
                 // Continue the existing sidewalk up to the shop thresholds.
                 part(-2.45, 0.06, 58.3, 116.6, 0.2, 4.9, 0x454953, .cementTrim)
-                row()
+                // Vary opposing corners independently without consuming any
+                // of the seeded building or storefront choices.
+                row(variation: (x + 375) / 150 * 2 + (z + 375) / 150 * 3 + edge)
             }
             street()
             // One owner per span, with a matching pole on the opposite side.
@@ -159,7 +185,7 @@ final class CityArchitecture {
         else { boxes.append(item) }
     }
 
-    private func row() {
+    private func row(variation: Int) {
         // Pinwheel plan: the last 17 metres belong to the next corner lot.
         var left: Float = -56
         let styleBook = profile
@@ -183,12 +209,15 @@ final class CityArchitecture {
             for edge: Float in [-1, 1] {
                 part(x + edge * (w / 2 - 0.29), roof / 2, 56, 0.55, roof, 0.54, ledge, style == 2 ? .steel : .cementTrim)
             }
+            let blade = lot == 4 || (lot == 1 && (district == .downtown || district == .skylineEast))
+            if blade {
+                bladeSign(x + w * 0.39, variation: variation + (lot == 4 ? 1 : 0))
+            }
             switch district {
-            case .downtown where lot.isMultiple(of: 2):
-                // Tall, two-sided neon fins that read down the boulevard.
-                let post = x + w * 0.4
-                part(post, 8.2, 57.08, 0.36, 6.6, 2.36, steel)
-                part(post, 8.2, 58.29, 0.38, 6.6, 0.12, styleBook.colors[lot % styleBook.colors.count], .lightStrip)
+            case .downtown where lot == 0 || lot == 3:
+                let tint = styleBook.colors[(variation + lot) % styleBook.colors.count]
+                part(x, roof - 0.48, 56.19, w, 0.22, 0.56, tint, .lightStrip)
+                part(x + w / 2 - 0.29, roof / 2 + 2.1, 56.33, 0.18, roof - 4.98, 0.19, tint, .lightStrip)
             case .midtown:
                 part(x, roof + 0.9, 55.4, w * 0.72, 1.15, 1.5, trim, .cementTrim)
                 part(x, roof + 1.95, 55.3, w * 0.46, 1, 1.5, ledge, .cementTrim)
@@ -204,10 +233,11 @@ final class CityArchitecture {
                 }
             default: break
             }
-            storefront(x, w, fin: district == .downtown && lot.isMultiple(of: 2))
+            storefront(x, w, fin: blade)
             if lot == 0 {
                 side = (side + 3) % 4
-                storefront(47.5, 16.7)
+                storefront(47.5, 16.7, fin: true)
+                cornerBoard(variation: variation)
                 side = (side + 1) % 4
             }
             let featureX = x - w * 0.22
@@ -224,6 +254,45 @@ final class CityArchitecture {
             }
             if pick(4) == 0 { tank(x, roof + 0.46) }
             else { part(x + 2, roof + 1.3, 47, 5.1, 1.8, 4.3, 0x616975) }
+        }
+    }
+
+    // The blank return wall on each corner faces oncoming traffic. Keeping
+    // the display on that wall leaves balconies and escape stairs clear.
+    private func cornerBoard(variation: Int) {
+        let panel: Panel
+        switch district {
+        case .downtown: panel = [.sunset, .apex, .orbit, .apex][variation % 4]
+        case .midtown: panel = variation.isMultiple(of: 3) ? .sunset : .orbit
+        case .westEnd: panel = .tach
+        case .skylineEast: panel = .rail
+        case .port: panel = .ocean
+        }
+        let y: Float = district == .port || district == .westEnd ? 7.91 : 10.34
+        part(47.5, y, 56.29, 16.1, 6.25, 0.71, steel)
+        part(47.5, y, 56.71, 15.6, 5.85, 0.14, panel.accent, .sign, -panel.row)
+        for sign: Float in [-1, 1] {
+            part(47.5, y + sign * 3.07, 56.73, 16.12, 0.11, 0.21, panel.accent, .lightStrip, detail: true)
+        }
+    }
+
+    private func bladeSign(_ x: Float, variation: Int) {
+        let panel: Panel
+        let alt = variation.isMultiple(of: 2)
+        switch district {
+        case .downtown: panel = [.neon, .club, .nova, .hifi][variation % 4]
+        case .midtown: panel = alt ? .hotel : .club
+        case .westEnd: panel = alt ? .turbo : .diner
+        case .skylineEast: panel = alt ? .nova : .club
+        case .port: panel = alt ? .quay : .turbo
+        }
+        let width: Float = district == .port || district == .westEnd ? 1.68 : 2.27
+        let height = width * 4
+        let y = 4.98 + height / 2
+        part(x, y, 58.37, width, height, 0.47, panel.accent, .sign, -panel.row, turn: 1)
+        part(x, y, 58.38 + width / 2, 0.48, height, 0.08, steel)
+        for sign: Float in [-1, 1] {
+            part(x, y + sign * height * 0.35, 56.65, 0.25, 0.23, 1.66, steel)
         }
     }
 
@@ -316,9 +385,27 @@ final class CityArchitecture {
         part(x, h + crown / 2, z, w * 0.72, crown, w * 0.72, color, .tower, pick(997))
         part(x, h, z, w + 0.6, 1, w + 0.6, steel)
         part(x, h + crown, z, w * 0.73, 0.62, w * 0.73, trim, .cementTrim)
-        if pick(3) == 0 {
-            part(x, h + crown + 4, z, 0.49, 8, 0.49, steel)
-            part(x, h + crown + 8, z, 0.56, 0.7, 0.56, 0xff432d, .lamp)
+        let spire = pick(3) == 0
+        let tint = profile.colors[variant]
+        let top = h + crown
+        // The ribs on the road-facing corner are visible even from low
+        // driving angles where the upper floors are outside the frame.
+        if variant == 2 || district == .skylineEast {
+            let outerX = x + (x > 0 ? 1 : -1) * (w / 2 + 0.25)
+            let outerZ = z + (z > 0 ? 1 : -1) * (w / 2 + 0.25)
+            part(outerX, h * 0.56, outerZ, 0.66, h * 0.88, 0.66, tint, .lightStrip)
+        }
+        if district == .skylineEast || district == .downtown {
+            part(x, h + 0.47, z, w + 0.7, 0.46, w + 0.7, tint, .lightStrip)
+        }
+        if spire {
+            part(x, top + 1.55, z, w * 0.46, 3.12, w * 0.46, steel)
+            part(x, top + 3.26, z, w * 0.46, 0.49, w * 0.46, tint, .lightStrip)
+            part(x, top + 4.59, z, w * 0.23, 2.41, w * 0.23, steel)
+            part(x, top + 9, z, 0.54, 7, 0.54, trim)
+            part(x, top + 12.5, z, 0.75, 0.81, 0.75, 0xff432d, .lamp)
+        } else if variant == 0 || district == .midtown {
+            part(x, top - 0.72, z, w * 0.73, 0.58, w * 0.73, tint, .lightStrip)
         }
     }
 

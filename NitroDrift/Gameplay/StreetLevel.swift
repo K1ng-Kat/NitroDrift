@@ -66,3 +66,27 @@ struct StreetLevel: Identifiable {
         return "\(min(value, target))/\(target) \(unit)"
     }
 }
+
+// Existing saves already hold exact best times. Derive medals without
+// rewriting progression or changing any level's original win condition.
+extension StreetLevel {
+    private static let goldTimes = [
+        16, 9, 15, 46, 17, 40,
+        24, 32, 18, 65, 50, 46,
+        46, 65, 38, 68, 68, 94
+    ]
+    var goldTime: Int { Self.goldTimes[id - 1] }
+    var silverTime: Int { (seconds + goldTime) / 2 }
+    func stars(_ time: Double?) -> Int {
+        guard let time else { return 0 }
+        if time <= Double(goldTime) { return 3 }
+        return time <= Double(silverTime) ? 2 : 1
+    }
+    func nextTarget(_ time: Double?) -> (stars: Int, seconds: Int) {
+        switch stars(time) {
+        case 0: return (1, seconds)
+        case 1: return (2, silverTime)
+        default: return (3, goldTime)
+        }
+    }
+}

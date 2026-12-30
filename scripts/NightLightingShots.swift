@@ -118,6 +118,18 @@ enum NightLightingShots {
                 mark("custom-ready")
                 stage = 11
             case 11 where seen("custom-seen"):
+                let garage = GarageStyle.shared
+                garage.tab = .wraps
+                session.setPaint(.midnight)
+                var look = garage.look(for: session.carStyle)
+                look.wrap = .slash
+                look.accent = .cyan
+                garage.set(look, for: session.carStyle)
+                garage.save(slot: 0, for: session.carStyle, paint: session.paint)
+                precondition(GarageStyle().preset(slot: 0, for: .street)?.look == look)
+                mark("wraps-ready")
+                stage = 111
+            case 111 where seen("wraps-seen"):
                 session.phase = .levels
                 precondition(!session.unlocked(StreetLevel.all[1]))
                 mark("levels-ready")
@@ -138,6 +150,22 @@ enum NightLightingShots {
                 mark("cleared-ready")
                 stage = 15
             case 15 where seen("cleared-seen"):
+                precondition(PersonalGhost.hasRecord(.series, level: 1))
+                session.goToMenu()
+                session.phase = .levels
+                mark("medals-ready")
+                stage = 151
+            case 151 where seen("medals-seen"):
+                session.ghostEnabled = true
+                session.startLevel(StreetLevel.all[0])
+                stage = 152
+            case 152 where session.raceElapsed > 2.3:
+                link.isPaused = true
+                precondition(world.scene.rootNode.childNode(withName: "personal-best-ghost", recursively: false)?.isHidden == false)
+                mark("ghost-ready")
+                stage = 153
+            case 153 where seen("ghost-seen"):
+                link.isPaused = false
                 session.goToMenu()
                 session.resetCar()
                 mark("home-ready")
@@ -151,6 +179,37 @@ enum NightLightingShots {
                 mark("events-ready")
                 stage = 18
             case 18 where seen("events-seen"):
+                session.phase = .dispatch
+                mark("dispatch-ready")
+                stage = 181
+            case 181 where seen("dispatch-seen"):
+                session.accept(DeliveryJob.all[0])
+                session.input.gas = true
+                stage = 182
+            case 182 where session.raceElapsed > 2.2:
+                link.isPaused = true
+                precondition(session.delivery?.pickup == true)
+                precondition(world.scene.rootNode.childNode(withName: "delivery-marker", recursively: false)?.isHidden == false)
+                mark("pickup-ready")
+                stage = 183
+            case 183 where seen("pickup-seen"):
+                link.isPaused = false
+                stage = 184
+            case 184 where session.delivery?.pickup == false:
+                link.isPaused = true
+                mark("delivery-ready")
+                stage = 185
+            case 185 where seen("delivery-seen"):
+                link.isPaused = false
+                stage = 186
+            case 186 where session.delivery == nil:
+                link.isPaused = true
+                precondition(GameSession().deliveryRecords["rush"]?.deliveries == 1)
+                mark("paid-ready")
+                stage = 187
+            case 187 where seen("paid-seen"):
+                link.isPaused = false
+                session.goToMenu()
                 session.start(.tour)
                 session.input.gas = true
                 stage = 19
@@ -172,7 +231,7 @@ enum NightLightingShots {
                 stage = 22
             case 22 where seen("photo-seen"):
                 timer.invalidate()
-                NSLog("ND-PERF PASS map navigation, garage style, campaign, career, tour and photo mode")
+                NSLog("ND-PERF PASS navigation, garage, wraps, medals, ghost, career, delivery, tour and photo mode")
                 mark("controls-done")
             case 2 where driveStart > 0 && session.isDriveReady:
                 NSLog("ND-PERF warm Free Ride ready within %.3fs", CACurrentMediaTime() - driveStart)

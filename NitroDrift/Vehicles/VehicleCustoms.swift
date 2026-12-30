@@ -27,6 +27,19 @@ extension GarageLook.Neon {
     }
 }
 
+extension GarageLook.Accent {
+    var color: UIColor {
+        switch self {
+        case .pearl: return UIColor(red: 0.94, green: 0.97, blue: 1, alpha: 1)
+        case .carbon: return UIColor(white: 0.065, alpha: 1)
+        case .cyan: return UIColor(red: 0, green: 0.89, blue: 1, alpha: 1)
+        case .lime: return UIColor(red: 0.69, green: 1, blue: 0.06, alpha: 1)
+        case .amber: return UIColor(red: 1, green: 0.57, blue: 0.05, alpha: 1)
+        case .pink: return UIColor(red: 1, green: 0.04, blue: 0.45, alpha: 1)
+        }
+    }
+}
+
 /// A player-only attachment. Do not change shared traffic materials or reload
 /// a USDZ when changing a colour. Only a revision check runs on ordinary frames.
 final class VehicleCustoms {
@@ -56,6 +69,9 @@ final class VehicleCustoms {
         guard revision != garage.revision else { return }
         revision = garage.revision
         let look = garage.look(for: style)
+        if current?.wrap != look.wrap || current?.accent != look.accent {
+            VehicleFinish.applyWrap(paint, look: look)
+        }
         if current?.finish != look.finish {
             let softness: Float = look.finish == .gloss ? 0 : look.finish == .satin ? 0.53 : 1
             paint.setValue(softness, forKey: "ndSoftness")

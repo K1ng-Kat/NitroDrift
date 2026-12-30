@@ -14,7 +14,7 @@ struct CityMapView: View {
     private var district: String {
         CityDistrict.at(x: session.playerX, z: session.playerZ).rawValue.capitalized
     }
-    private var free: Bool { session.mode == .freeRide }
+    private var free: Bool { session.mode == .freeRide && session.delivery == nil }
 
     var body: some View {
         GeometryReader { geo in
@@ -63,6 +63,13 @@ struct CityMapView: View {
         VStack(alignment: .leading, spacing: 7) {
             Text("CITY MAP").font(.system(size: width < 145 ? 22 : 28, weight: .black)).italic().fontWidth(.condensed)
             Text(session.mode.rawValue.uppercased()).foregroundStyle(NitroTheme.cyan).tracking(1.3)
+            if session.mode == .freeRide {
+                Button { session.openDispatch() } label: {
+                    Label("Dispatch", systemImage: "shippingbox.fill")
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background(NitroTheme.lime.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                }.foregroundStyle(NitroTheme.lime)
+            }
             Spacer(minLength: 7)
             if let route = session.route {
                 Text(route.name).font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(
@@ -144,6 +151,16 @@ struct CityMapView: View {
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.72))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 3)
+            } else if let run = session.delivery {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(run.job.name).font(.headline).foregroundStyle(NitroTheme.lime)
+                    ForEach(run.job.stops.indices, id: \.self) { i in
+                        Label(run.job.stops[i].name, systemImage: i < run.index ? "checkmark.circle.fill" : "circle.fill")
+                            .foregroundStyle(i == run.index ? .white : .white.opacity(0.55))
+                    }
+                    Text(run.pickup ? "Drive to pickup" : "\(run.secondsLeft(session.raceElapsed)) s left")
+                        .foregroundStyle(NitroTheme.orange)
+                }.font(.caption.bold()).frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Text("Tap map to return").font(.caption)
             }

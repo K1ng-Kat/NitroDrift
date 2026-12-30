@@ -374,6 +374,20 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
         if (fmod(param, 2.0) < 0.5 && fract(p.x * 1.18) > 0.5) mat.base = float3(0.86, 0.77, 0.58);
         mat.rough = 0.88;
         mat.slope = grit * 0.14 + float2(0.035 * sin(x * 15.0), 0);
+    } else if (kind == Sign && front && param < 0.0) {
+        // Full-colour artwork occupies a 512 x 192 band. Vertical blades
+        // are stored sideways in 512 x 128 bands to share the same sampler.
+        bool blade = size.y > width;
+        float2 at = float2(x / width, uv.y);
+        float2 coord = 0.5 + (blade ? -at.yx : float2(at.x, -at.y));
+        float rows = blade ? 128.0 : 192.0;
+        coord.y = (-param + 2.0 + coord.y * (rows - 4.0)) / float(signs.get_height());
+        float3 print = signs.sample(signSampler, coord).rgb;
+        float3 ink = print * print;
+        mat.base = ink * 0.28;
+        mat.emission = ink * (0.90 + 2.0 * glow);
+        mat.rough = 0.24;
+        mat.slope = grit * 0.014 + 0.012 * uv.xy;
     } else if (kind == Sign && front) {
         // The atlas includes a 64 px row for each shop and landmark.
         float2 coord = float2(x / width + 0.5, (param + 0.5 - uv.y) * (64.0 / float(signs.get_height())));
