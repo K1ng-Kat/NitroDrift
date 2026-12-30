@@ -31,6 +31,7 @@ extension GameSession {
     }
 
     var destination: StreetPoint? {
+        if let run = courseRace { return run.next }
         if let site = currentSite { return StreetPoint(site) }
         if mode == .freeRide { return delivery?.stop.point ?? pin }
         if mode == .circuit || mode == .online, StreetSystems.checkpoints.indices.contains(raceCheckpoint) {
@@ -41,6 +42,7 @@ extension GameSession {
     }
 
     var destinationName: String {
+        if let run = courseRace { return run.nextLabel }
         if let site = currentSite { return site.name }
         if mode == .freeRide { return delivery?.stop.name ?? pinName }
         return "Gate \(raceCheckpoint+1)"
@@ -73,6 +75,10 @@ extension GameSession {
         guard !isPaused else { return }
         if toast != nil && raceElapsed >= hideNoticeAt { toast = nil }
         if mode == .driftRush && multiplier != 1 && raceElapsed - lastSlide > 2 { multiplier = 1 }
+        if mode == .lab {
+            observeCourse(x: x, z: z)
+            return
+        }
         guard mode == .freeRide || mode == .tour || mode == .speedTraps else { return }
         let delivering = delivery != nil
         if delivering { checkDelivery(x: x, z: z) }
@@ -120,6 +126,7 @@ extension GameSession {
 
     func eventSummary(_ result: RaceResult) -> String {
         switch mode {
+        case .lab: return courseRace?.progress ?? ""
         case .series: return currentLevel.score(result.distance)
         case .driftRush: return "\(result.distance) PTS"
         case .tour, .speedTraps: return "\(result.distance)/\(mode.course.count) SITES"

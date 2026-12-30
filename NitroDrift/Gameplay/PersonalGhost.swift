@@ -8,7 +8,7 @@ final class PersonalGhost {
     // little-endian, 32-bit floats. Version the keys if this format changes.
     typealias Sample = SIMD4<Float>
     private static let rate = 12
-    private static let limit = 180 * rate + 2
+    private static let limit = 500 * rate + 2
     private var key: String?
     private var recording = [Sample]()
     private var playback = [Sample]()
@@ -35,9 +35,10 @@ final class PersonalGhost {
         // resetCar() changes the token but leaves the timer running. Never
         // interpolate through the teleport or erase the previous clean run.
         guard session.phase == .driving, session.raceElapsed == 0,
-              let id = Self.recordKey(session.mode, level: session.currentLevel.id) else { return }
+              let id = session.courseRace.map({ CourseBook.ghostKey($0.course.code) })
+                ?? Self.recordKey(session.mode, level: session.currentLevel.id) else { return }
         key = id
-        recording.reserveCapacity(Self.limit)
+        recording.reserveCapacity(min(Self.limit, Int(session.sprintTime + 2) * Self.rate))
         recording.append(Sample(Float(session.playerX), Float(session.playerZ), Float(session.playerHeading), 0))
 
         let stride = MemoryLayout<Sample>.stride
@@ -49,7 +50,7 @@ final class PersonalGhost {
             let valid = playback.allSatisfy { p in
                 defer { previous = p.w }
                 return abs(p.x) <= 520 && abs(p.y) <= 520 && abs(p.z) <= 10_000 &&
-                    p.w >= 0 && p.w <= 181 && p.w > previous
+                    p.w >= 0 && p.w <= 500 && p.w > previous
             }
             if valid && playback.first?.w == 0 { return }
         }

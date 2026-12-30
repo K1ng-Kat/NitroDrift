@@ -63,7 +63,7 @@ struct StreetSeriesView: View {
                 }
                 HStack(spacing: gap) {
                     ForEach(StreetLevel.chapters.indices, id: \.self) { index in
-                        chapterButton(index, compact: narrow)
+                        chapterButton(index, compact: narrow || geo.size.width < 760)
                     }
                 }
                 ScrollView {
@@ -91,20 +91,26 @@ struct StreetSeriesView: View {
         let cleared = stages(index).filter { session.bestTimes[String($0.id)] != nil }.count
         let locked = !session.unlocked(StreetLevel.all[index * StreetLevel.perChapter])
         return Button { chapter = index } label: {
-            HStack(spacing: 6) {
-                Image(systemName: locked ? "lock.fill" : cleared == StreetLevel.perChapter
-                      ? "checkmark.seal.fill" : "flag.checkered")
+            HStack(spacing: compact ? 3 : 5) {
+                if !compact || locked || cleared == StreetLevel.perChapter {
+                    Image(systemName: locked ? "lock.fill" : cleared == StreetLevel.perChapter
+                          ? "checkmark.seal.fill" : "flag.checkered")
+                }
                 Text(StreetLevel.chapters[index].uppercased())
                     .font(.system(size: compact ? 12 : 14, weight: .black, design: .rounded))
                 Spacer(minLength: 0)
-                Text("\(cleared)/\(StreetLevel.perChapter)").monospacedDigit()
+                if !compact || !locked {
+                    Text("\(cleared)/\(StreetLevel.perChapter)").monospacedDigit()
+                }
             }
-            .font(.system(size: 12, weight: .bold, design: .rounded))
-            .padding(.horizontal, compact ? 10 : 15).frame(height: 44)
+            .lineLimit(1).minimumScaleFactor(0.78)
+            .font(.system(size: compact ? 11 : 12, weight: .bold, design: .rounded))
+            .padding(.horizontal, compact ? 7 : 10).frame(maxWidth: .infinity, minHeight: 44)
             .foregroundStyle(selected ? NitroTheme.background : .white.opacity(0.8))
             .background(selected ? NitroTheme.cyan : .white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(NitroPressStyle())
+        .accessibilityLabel("\(StreetLevel.chapters[index]), \(cleared) of \(StreetLevel.perChapter) cleared")
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

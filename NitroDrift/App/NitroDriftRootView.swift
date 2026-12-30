@@ -38,6 +38,8 @@ struct NitroDriftRootView: View {
                     DriveSettings(session: session) { setMenuPhase(.menu) }.transition(.opacity)
                 case .events:
                     StreetEventsView(session: session) { setMenuPhase(.menu) }.transition(.opacity)
+                case .lab:
+                    RouteLab(session: session) { setMenuPhase(.events) }.transition(.opacity)
                 case .levels:
                     StreetSeriesView(session: session) { setMenuPhase(.menu) }
                         .transition(.opacity)

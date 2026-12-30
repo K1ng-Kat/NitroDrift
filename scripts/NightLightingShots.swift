@@ -130,6 +130,14 @@ enum NightLightingShots {
                 mark("wraps-ready")
                 stage = 111
             case 111 where seen("wraps-seen"):
+                var look = GarageStyle.shared.look(for: session.carStyle)
+                look.plate = GarageLook.Plate("SHIFT", theme: .pulse)
+                GarageStyle.shared.set(look, for: session.carStyle)
+                GarageStyle.shared.tab = .plates
+                precondition(GarageStyle().look(for: session.carStyle).plate == look.plate)
+                mark("plates-ready")
+                stage = 112
+            case 112 where seen("plates-seen"):
                 session.phase = .levels
                 precondition(!session.unlocked(StreetLevel.all[1]))
                 mark("levels-ready")
@@ -239,6 +247,64 @@ enum NightLightingShots {
                 mark("photo-ready")
                 stage = 22
             case 22 where seen("photo-seen"):
+                session.goToMenu()
+                session.phase = .lab
+                mark("lab-ready")
+                stage = 23
+            case 23 where seen("lab-seen"):
+                session.phase = .events
+                let demo = CustomCourse(code: "ND1-D2B2B5F5F6")!
+                session.courseBook.pin(demo)
+                session.courseBook.draft = demo
+                precondition(GameSession().courseBook.draft == demo)
+                stage = 24
+            case 24:
+                session.phase = .lab
+                mark("editor-ready")
+                stage = 25
+            case 25 where seen("editor-seen"):
+                session.runCourse(CustomCourse.featured[1].route)
+                session.setMapOpen(true)
+                mark("labmap-ready")
+                stage = 26
+            case 26 where seen("labmap-seen"):
+                session.resetCar()
+                precondition(session.courseRace?.splits.isEmpty == true && session.raceElapsed == 0)
+                session.runCourse(CustomCourse.featured[0].route)
+                session.input.gas = true
+                stage = 27
+            case 27 where session.courseRace?.splits.count == 1:
+                link.isPaused = true
+                mark("labgate-ready")
+                stage = 28
+            case 28 where seen("labgate-seen"):
+                link.isPaused = false
+                stage = 29
+            case 29 where session.raceResult != nil:
+                let code = CustomCourse.featured[0].route
+                precondition(session.raceResult?.won == true && session.courseRace?.splits.count == 3)
+                precondition(GameSession().courseBook.best(code)?.total == session.raceElapsed)
+                precondition(UserDefaults.standard.data(forKey: CourseBook.ghostKey(code.code)) != nil)
+                mark("labfinish-ready")
+                stage = 30
+            case 30 where seen("labfinish-seen"):
+                session.goToMenu()
+                session.showLegendForProbe()
+                session.phase = .levels
+                mark("legend-ready")
+                stage = 31
+            case 31 where seen("legend-seen"):
+                session.startLevel(StreetLevel.all[24])
+                session.input.gas = true
+                session.input.nitro = true
+                stage = 32
+            case 32 where session.speedKPH > 70:
+                link.isPaused = true
+                mark("combo-ready")
+                stage = 33
+            case 33 where seen("combo-seen"):
+                link.isPaused = false
+                NSLog("ND-PERF PASS plates, saved route, reset, three live checkpoints, time and ghost, Legend objectives")
                 timer.invalidate()
                 NSLog("ND-PERF PASS navigation, garage, wraps, medals, ghost, career, delivery, tour and photo mode")
                 mark("controls-done")
@@ -394,6 +460,11 @@ enum NightLightingShots {
         test.weather = .rain
         take("chase")
         verifyChase()
+        take("plateGT", SCNVector3(0.33,0.91,38.6), SCNVector3(0,0.62,37.1))
+        take("lanterns", SCNVector3(-300, 2.45, -12), SCNVector3(-300, 6, -65))
+        take("metro", SCNVector3(300, 2.45, -215), SCNVector3(300, 12, -253))
+        take("port", SCNVector3(300, 2.45, 165), SCNVector3(300, 9, 121))
+        take("wheel", SCNVector3(0, 2.45, -80), SCNVector3(0, 26, -123))
         for site in CitySite.allCases {
             let x = Float(site.x), z = Float(site.z)
             take("site-\(site.rawValue)", SCNVector3(x, 2.45, z+42), SCNVector3(x, 6, z))
@@ -416,8 +487,10 @@ enum NightLightingShots {
         take("night", SCNVector3(18, 1.4, -2), SCNVector3(31, 0.7, -8))
         test.carStyle = .sport
         take("apex")
+        take("plateApex", SCNVector3(0.33,0.91,38.6), SCNVector3(0,0.62,37.1))
         test.carStyle = .hyper
         take("vortex")
+        take("plateVortex", SCNVector3(0.33,0.91,38.6), SCNVector3(0,0.62,37.1))
         test.carStyle = .street
         test.timeOfDay = .day
         take("day", SCNVector3(1.5, 1.3, 34), SCNVector3(9.4, 0.65, 24))

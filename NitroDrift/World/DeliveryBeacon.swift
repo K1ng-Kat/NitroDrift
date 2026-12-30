@@ -4,7 +4,7 @@ import UIKit
 /// One reusable, non-colliding gate. Only the active stop gets geometry.
 final class DeliveryBeacon {
     private var node: SCNNode?
-    private var pickup: Bool?
+    private var tint = -1
     private let material = SCNMaterial()
     private var pointer = SCNNode()
 
@@ -44,23 +44,26 @@ final class DeliveryBeacon {
     }
 
     func update(_ session: GameSession, scene: SCNScene, x: Double, z: Double) {
-        guard let run = session.delivery, !session.photoMode,
-            hypot(run.stop.point.x - x, run.stop.point.z - z) < 165
+        guard let point = session.delivery?.stop.point ?? session.courseRace?.next, !session.photoMode,
+            session.raceResult == nil, hypot(point.x - x, point.z - z) < 165
         else {
             if node?.isHidden == false { node?.isHidden = true }
             return
         }
         let root = node ?? install(in: scene)
-        if pickup != run.pickup {
-            pickup = run.pickup
-            material.diffuse.contents =
-                run.pickup
-                ? UIColor(red: 0.76, green: 1, blue: 0.32, alpha: 1)
-                : UIColor(red: 1, green: 0.4, blue: 0.08, alpha: 1)
+        let nextTint = session.courseRace != nil ? 2 : (session.delivery?.pickup == true ? 1 : 0)
+        if tint != nextTint {
+            tint = nextTint
+            let colors = [
+                UIColor(red: 1, green: 0.4, blue: 0.08, alpha: 1),
+                UIColor(red: 0.76, green: 1, blue: 0.32, alpha: 1),
+                UIColor(red: 0.53, green: 0.32, blue: 1, alpha: 1)
+            ]
+            material.diffuse.contents = colors[tint]
             material.diffuse.intensity = 1.5
         }
         root.isHidden = false
-        root.position = SCNVector3(Float(run.stop.point.x), 0, Float(run.stop.point.z))
+        root.position = SCNVector3(Float(point.x), 0, Float(point.z))
         pointer.position.y = 4.0 + 0.22 * sin(Float(session.raceElapsed * 4))
     }
 }

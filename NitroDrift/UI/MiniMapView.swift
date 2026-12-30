@@ -35,6 +35,12 @@ struct MiniMapView: View {
                 context.stroke(streets, with: .color(.gray.opacity(0.55)), lineWidth: 4)
             }
 
+            if let race = session.courseRace, expanded {
+                CourseGrid.draw(race.course, in: &context, point: { index in
+                    let p = CustomCourse.point(index)
+                    return map.point(p.x, p.z)
+                }, scale: map.scale * 150, editing: false, passed: race.currentIndex)
+            }
             let goal = session.destination.map { map.point($0.x,$0.z) }
             let exploring = session.mode == .freeRide && session.delivery == nil && expanded
             if let route = session.route {
@@ -47,7 +53,7 @@ struct MiniMapView: View {
                                style: StrokeStyle(lineWidth: expanded ? 4 : 2.6,lineCap: .round,lineJoin:.round))
             }
             let rival = session.mode == .online ? OnlineRacing.shared.remoteState.map { map.point($0.x, $0.z) } : nil
-            if expanded {
+            if expanded && session.courseRace == nil {
                 var markers = [Optional(car), goal, rival].compactMap { $0 }
                 if exploring { markers += CitySite.allCases.map { map.point($0.x, $0.z) } }
                 drawDistricts(in: &context, map: map, avoiding: markers)

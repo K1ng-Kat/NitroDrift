@@ -32,6 +32,38 @@ struct GarageLook: Codable, Equatable {
     enum Accent: String, Codable, CaseIterable {
         case pearl, carbon, cyan, lime, amber, pink
     }
+    struct Plate: Codable, Equatable {
+        enum Theme: String, Codable, CaseIterable {
+            case stock, pulse, alpine, solar, circuit, vice
+        }
+        let text: String
+        let theme: Theme
+
+        // Match the six physical character slots. Filter the same way on
+        // keyboard entry, paste and restore, including on a preset load.
+        static func normalize(_ value: String) -> String {
+            let bytes = value.utf8.lazy.compactMap { byte -> UInt8? in
+                switch byte {
+                case 48...57, 65...90: return byte
+                case 97...122: return byte - 32
+                default: return nil
+                }
+            }
+            return String(decoding: bytes.prefix(6), as: UTF8.self)
+        }
+
+        init(_ text: String = "NITRO", theme: Theme = .stock) {
+            let value = Self.normalize(text)
+            self.text = value.isEmpty ? "NITRO" : value
+            self.theme = theme
+        }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(try values.decode(String.self, forKey: .text),
+                      theme: (try? values.decode(Theme.self, forKey: .theme)) ?? .stock)
+        }
+    }
 
     var rims: Rims = .stock
     var neon: Neon = .off
@@ -39,6 +71,7 @@ struct GarageLook: Codable, Equatable {
     var finish: Finish = .gloss
     var wrap: Wrap = .stock
     var accent: Accent = .pearl
+    var plate = Plate()
 }
 
 extension GarageLook {
@@ -52,13 +85,14 @@ extension GarageLook {
         finish = try values.decode(Finish.self, forKey: .finish)
         wrap = try values.decodeIfPresent(Wrap.self, forKey: .wrap) ?? .stock
         accent = try values.decodeIfPresent(Accent.self, forKey: .accent) ?? .pearl
+        plate = (try? values.decode(Plate.self, forKey: .plate)) ?? Plate()
     }
 }
 
 extension CarPaint: Codable {}
 
 final class GarageStyle: ObservableObject {
-    enum Tab { case tune, style, wraps }
+    enum Tab { case tune, style, wraps, plates }
     struct Preset: Codable, Equatable {
         let paint: CarPaint
         let look: GarageLook

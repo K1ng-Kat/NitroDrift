@@ -35,7 +35,7 @@ struct DriveHome: View {
                         "Street Series", "flag.checkered",
                         count: "\(session.bestTimes.count)/\(StreetLevel.all.count)"
                     ) { navigate(.levels) }
-                    option("Events", "stopwatch.fill", count: "\(DriveMode.events.count)") { navigate(.events) }
+                    option("Events", "stopwatch.fill", count: "\(DriveMode.events.count) + LAB") { navigate(.events) }
                     option("Garage", "wrench.and.screwdriver.fill") { navigate(.garage) }
                     option("Online", "person.2.fill") { navigate(.leaderboard) }
                 }
@@ -191,8 +191,19 @@ struct StreetEventsView: View {
                     }.accessibilityLabel("Back")
                     Text("STREET EVENTS").font(.system(size: 24, weight: .black)).italic()
                     Spacer()
-                    Text("\(session.cash.formatted()) CR").font(.system(size: 14, weight: .bold, design: .monospaced))
-                        .foregroundStyle(NitroTheme.cyan)
+                    Button { session.phase = .lab } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "point.topleft.down.to.point.bottomright.curvepath.fill")
+                            Text("ROUTE LAB").italic()
+                            if !tiny { Text("•  Build & race").fontWeight(.semibold) }
+                            Image(systemName: "chevron.right").font(.caption.bold())
+                        }
+                        .font(.system(size: 14, weight: .black, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .padding(.horizontal, 14).frame(height: 42)
+                        .background(NitroTheme.lilac, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(NitroTheme.background)
+                    }
                 }
                 ScrollView {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: gap), count: 3), spacing: gap)

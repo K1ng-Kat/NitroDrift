@@ -48,6 +48,7 @@ final class VehicleCustoms {
     private var wheels: [(material: SCNMaterial, original: Any?)] = []
     private var pool: SCNNode?
     private var wing: SCNNode?
+    private var plate: SCNNode?
 
     func bind(to body: SCNNode) {
         revision = -1
@@ -55,6 +56,8 @@ final class VehicleCustoms {
         pool?.removeFromParentNode()
         pool = nil
         wing = nil
+        plate?.removeFromParentNode()
+        plate = nil
         wheels.removeAll(keepingCapacity: true)
         body.enumerateChildNodes { node, _ in
             guard let geometry = node.geometry else { return }
@@ -69,6 +72,14 @@ final class VehicleCustoms {
         guard revision != garage.revision else { return }
         revision = garage.revision
         let look = garage.look(for: style)
+        if current?.plate != look.plate {
+            let panel = plate ?? Self.rearPlate(style: style, fallback: fallback)
+            let image = VehicleFinish.plateImage(look.plate)
+            panel.geometry?.firstMaterial?.diffuse.contents = image
+            panel.geometry?.firstMaterial?.emission.contents = image
+            if plate == nil { body.addChildNode(panel) }
+            plate = panel
+        }
         if current?.wrap != look.wrap || current?.accent != look.accent {
             VehicleFinish.applyWrap(paint, look: look)
         }
@@ -109,6 +120,30 @@ final class VehicleCustoms {
             }
         }
         current = look
+    }
+
+    // Match the recessed tabs in each normalized USDZ, allowing 3–5 mm
+    // for the reflective face. The procedural body has a taller bumper.
+    private static func rearPlate(style: CarStyle, fallback: Bool) -> SCNNode {
+        let mount: (width: CGFloat, height: CGFloat, y: Float, z: Float)
+        if fallback {
+            mount = (0.466, 0.104, 0.692, 2.366)
+        } else {
+            switch style {
+            case .street: mount = (0.398, 0.088, 0.561, 2.155)
+            case .sport:  mount = (0.435, 0.095, 0.536, 2.119)
+            case .hyper:  mount = (0.354, 0.081, 0.711, 2.176)
+            }
+        }
+        let panel = SCNPlane(width: mount.width, height: mount.height)
+        panel.cornerRadius = 0.008
+        panel.firstMaterial = VehicleFinish.rearPlate()
+        let node = SCNNode(geometry: panel)
+        node.name = "player-plate"
+        node.position = SCNVector3(0, mount.y, mount.z)
+        node.categoryBitMask = FilmShutter.playerMask
+        node.castsShadow = false
+        return node
     }
 
     /// A soft luminous skirt projected onto asphalt. A single additive quad

@@ -159,6 +159,12 @@ struct DrivingHUD: View {
                         session.openDispatch()
                     }
                 }
+                if session.mode == .lab {
+                    NitroButton(title:"Route Lab",symbol:"map.fill",minimumHeight:44) {
+                        session.goToMenu()
+                        session.phase = .lab
+                    }
+                }
                 NitroButton(title:"Restart",symbol:"arrow.clockwise", minimumHeight:44) {
                     session.start(session.mode)
                 }
@@ -194,7 +200,7 @@ struct DrivingHUD: View {
             Spacer(minLength: 2)
 
             if let route = session.route, session.mode != .circuit && session.mode != .online {
-                RouteReadout(route: route,compact:compact)
+                RouteReadout(route: route, compact: compact, turn: session.courseRace?.turn)
                 Spacer(minLength:0)
             }
             Button { session.setMapOpen(true) } label: {
@@ -249,10 +255,11 @@ struct DrivingHUD: View {
     private var detail: String {
         switch session.mode {
         case .freeRide: return ""
+        case .lab: return session.courseRace?.progress ?? ""
         case .tour: return "SITE \(session.sitesPassed)/5"
         case .speedTraps: return "\(session.sitesPassed)/3  80+ KM/H"
         case .driftRush: return "\(session.rushScore)/500   ×\(session.multiplier)"
-        case .series: return "L\(session.currentLevel.id)  " + session.currentLevel.score(session.levelScore)
+        case .series: return "L\(session.currentLevel.id)  " + session.currentLevel.liveScore(session.levelScore, drift: session.driftScore)
         case .sprint: return "\(Int(session.sprintDistance)) / \(Int(session.sprintGoal)) M"
         case .pursuit: return "HEAT \(Int(session.heat))% • \(session.wantedLevel) STARS"
         case .circuit, .online:
@@ -277,9 +284,10 @@ struct DrivingHUD: View {
 private struct RouteReadout: View {
     let route: StreetRoute
     let compact: Bool
+    let turn: String?
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName:route.symbol).font(.system(size:21,weight:.black))
+            Image(systemName: (route.symbol == "flag.checkered" ? turn : nil) ?? route.symbol).font(.system(size:21,weight:.black))
                 .foregroundStyle(NitroTheme.orange)
             VStack(alignment:.leading,spacing:2) {
                 Text(route.name.uppercased()).font(.system(size:compact ? 11 : 14,weight:.heavy,design:.rounded))

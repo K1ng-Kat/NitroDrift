@@ -28,7 +28,8 @@ vertex CityVaryings ndCityVertex(uint vertexID [[vertex_id]], uint instanceID [[
                                 device const CityVertex *mesh [[buffer(0)]],
                                 device const CityPart *parts [[buffer(1)]],
                                 constant float4x4 &mvp [[buffer(2)]],
-                                constant float4 &eye [[buffer(3)]]) {
+                                constant float4 &eye [[buffer(3)]],
+                                constant float4 &transit [[buffer(4)]]) {
     CityPart part = parts[instanceID];
     CityVertex v = mesh[vertexID];
     float c = cos(part.size.w), s = sin(part.size.w);
@@ -38,11 +39,39 @@ vertex CityVaryings ndCityVertex(uint vertexID [[vertex_id]], uint instanceID [[
     float3 p = out.local;
     p.y += dot(p.xz, part.slope.xy);
     p.xz = rotation * p.xz;
-    out.position = mvp * float4(p + part.center.xyz, 1);
-    out.distance = out.position.w;
-    out.toEye = eye.xyz - (p + part.center.xyz);
     float3 n = v.normal;
     n.xz = rotation * (n.xz - n.y * part.slope.xy);
+    float3 world = p + part.center.xyz;
+    // CityPart.Motion. A single shared transform per frame keeps the
+    // moving parts in the immutable street and landmark batches.
+    if (part.slope.z != 0.0) {
+        if (part.slope.z == 4.0) {
+            // Keep the area immediately between the high camera and the
+            // driver clear when passing underneath a string of lanterns.
+            if (abs(eye.y) > 12.5 && abs(eye.y) < 17.5) {
+                float2 delta = part.center.xz - eye.xz;
+                world = part.center.xyz + p * smoothstep(64.0, 144.0, dot(delta, delta));
+            }
+        } else if (part.slope.z == 3.0) {
+            // Compress only the section buried behind either tunnel wall.
+            float street = part.slope.w;
+            float dx = street == 300.0 ? transit.z : transit.w;
+            world.x = street + clamp(world.x - street + dx, -19.3, 19.3);
+        } else {
+            float2x2 turn(transit.xy, float2(-transit.y, transit.x));
+            float2 pivot = float2(0, part.slope.w);
+            if (part.slope.z == 1.0) {
+                world.xy = pivot + turn * (world.xy - pivot);
+                n.xy = turn * n.xy;
+            } else {
+                // Orbit just the suspension point so the car stays level.
+                world.xy = pivot + turn * (part.center.xy - pivot) + p.xy;
+            }
+        }
+    }
+    out.position = mvp * float4(world, 1);
+    out.distance = out.position.w;
+    out.toEye = eye.xyz - world;
     out.normal = n;
     out.sizeKind = float4(part.size.xyz, part.center.w);
     out.tint = part.tint;
@@ -53,7 +82,8 @@ vertex CityVaryings ndCityVertex(uint vertexID [[vertex_id]], uint instanceID [[
 // below works in linear space. Each surface supplies a tangent-space slope.
 enum CityFinish {
     Steel, Brick, Concrete, Glass, Tower, Shop, Canvas, Sign, Lamp,
-    Signal, AirConditioner, Tank, CementTrim, Enamel, Polymer, LightStrip, ClockFace
+    Signal, AirConditioner, Tank, CementTrim, Enamel, Polymer, LightStrip, ClockFace,
+    PaperLantern, TrainCar, Gondola
 };
 
 struct Finish {
@@ -401,6 +431,44 @@ fragment half4 ndCityFragment(CityVaryings in [[stage_in]],
             float trim = 1.0 - smoothstep(0.012, 0.028 + pixel * 0.42, abs(min(edge.x, edge.y) - 0.055));
             float border = fmod(param, 3.0) == 0.0 ? 1.5 * trim : 0.0;
             mat.emission = mix(tint * (0.13 + border), 5.4 * tint + 0.78, ink);
+        }
+    } else if (kind == PaperLantern) {
+        // Rice-paper ribs, warm centre, lacquered rims and a brass binding.
+        float h = abs(uv.y);
+        float rib = detail * cos(y * 59.0);
+        float bind = 1.0 - smoothstep(0.012, 0.026 + pixel * 0.18, abs(h - 0.36));
+        float paper = 1.0 - smoothstep(0.399, 0.43, h);
+        float glowCore = (0.22 + 0.78 * saturate(dot(n, v))) * (1.0 - 3.1 * h * h);
+        mat.metal = 0.65 * (1.0 - paper);
+        mat.rough = mix(0.25, 0.68, paper);
+        mat.base = mix(float3(0.065, 0.024, 0.013), pigment, paper);
+        mat.slope = 0.076 * grit + float2(0, 0.09 * rib);
+        float3 shade = mix(pigment, float3(1, 0.56, 0.06), bind);
+        mat.emission = shade * glow * paper * (0.61 + 3.75 * glowCore + 0.18 * rib);
+    } else if (kind == TrainCar || kind == Gondola) {
+        bool rail = kind == TrainCar;
+        float row = x / width + 0.5;
+        float bay = abs(fract(row * (rail && front ? 8.0 : 2.0)) - 0.5);
+        float h = abs(uv.y - 0.07);
+        mat.base = pigment * (rail ? 0.85 : 0.32);
+        mat.rough = 0.24;
+        mat.metal = 0.46;
+        mat.slope = grit * 0.027;
+        if (abs(n.y) < 0.5 && h < 0.23) {
+            // Dark framed glazing with warm reflected ceiling panels.
+            bool glass = bay < 0.418 && h < 0.19 && abs(row - 0.5) < 0.472;
+            mat.base = float3(0.009, 0.029, 0.048);
+            mat.rough = 0.145;
+            if (glass) {
+                float3 windowLight = rail ? float3(0.56, 0.82, 1.0) : float3(1.0, 0.68, 0.22);
+                float shade = smoothstep(-0.11, 0.13, uv.y);
+                mat.emission = windowLight * (0.13 + glow * (0.34 + 1.8 * shade));
+                mat.slope += uv.xy * 0.02;
+            }
+        } else if (!rail) {
+            mat.emission = pigment * (0.2 + glow * 2.52);
+        } else if (uv.y < -0.13) {
+            mat.base *= float3(0.02, 0.14, 0.37);
         }
     } else if (kind == LightStrip) {
         // Recessed diffusers on rails and tower fins. The ground-facing

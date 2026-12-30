@@ -19,7 +19,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         let offset: Int
         let count: Int
         let details: Int
-        let underpassCount: Int?
+        let underpass: (count: Int, centerZ: Float)?
         let round: Bool
     }
 
@@ -301,6 +301,14 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         var transform = mvp
         encoder.setVertexBytes(&worldEye, length: MemoryLayout<SIMD4<Float>>.stride, index: 3)
         encoder.setVertexBytes(&transform, length: MemoryLayout<simd_float4x4>.stride, index: 2)
+        // The mirror and the main camera see exactly the same pose. A
+        // 90 m headway places each reset inside solid tunnel walls.
+        let angle = current.clock * (Float.pi / 28)
+        let travel = current.clock * 12 + 45
+        var transit = SIMD4(cos(angle), sin(angle),
+                            travel.truncatingRemainder(dividingBy: 90) - 45,
+                            (travel + 150).truncatingRemainder(dividingBy: 90) - 45)
+        encoder.setVertexBytes(&transit, length: MemoryLayout<SIMD4<Float>>.stride, index: 4)
 
         // Test against the actual clip planes for this pass. This works for
         // the negative-height mirror, recording samples and probe cameras too.
@@ -314,10 +322,11 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             let distance = simd_length_squared(closest)
             guard distance < range * range, frustum.intersects(section) else { continue }
             var count = section.count + (distance < 120 * 120 ? section.details : 0)
-            if let supports = section.underpassCount, distance < 17 * 17, abs(eye.y) > 6.5 && abs(eye.y) < 21 {
+            if let span = section.underpass, distance < 17 * 17, abs(eye.z - span.centerZ) < 23,
+               abs(eye.y) > 6.5 && abs(eye.y) < 21 {
                 // Keep the chase car visible in the overhead camera when
                 // passing beneath a span. The street-level piers remain.
-                count = supports
+                count = span.count
             }
             guard count > 0 else { continue }
             encoder.setVertexBufferOffset(section.offset, index: 1)
@@ -443,7 +452,10 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             // One draw per visible landmark. Prefixing its roadside pieces
             // also lets the aerial view draw just them with no extra pass.
             var sorted = items
-            let firstSpan = sorted.partition { abs($0.center.x) - $0.size.x * 0.5 < 12 }
+            let firstSpan = sorted.partition {
+                // Leave the observation wheel intact above the aerial lens.
+                $0.slope.z == 0 && $0.center.y < 21 && abs($0.center.x) - $0.size.x * 0.5 < 12
+            }
             append(sorted, at: center, count: sorted.count, round: false, underpassCount: firstSpan)
         }
 
@@ -487,7 +499,7 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             }
             sections.append(Section(center: (low + high) * 0.5, extent: (high - low) * 0.5 + 0.01,
                                     offset: offset, count: count, details: items.count - count,
-                                    underpassCount: underpassCount, round: round))
+                                    underpass: underpassCount.map { ($0, block.y) }, round: round))
         }
     }
 

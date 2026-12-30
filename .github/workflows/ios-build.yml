@@ -54,10 +54,20 @@ jobs:
           swiftc NitroDrift/World/{CitySite,CityMapGeometry,StreetRoute,DeliveryJob}.swift \
             NitroDrift/Gameplay/{Career,StreetLevel}.swift scripts/DeliveryRouteTest.swift -o "$RUNNER_TEMP/delivery-routes"
           "$RUNNER_TEMP/delivery-routes"
+          swiftc NitroDrift/World/{CitySite,CityMapGeometry,StreetRoute,CustomCourse}.swift scripts/CourseTest.swift -o "$RUNNER_TEMP/courses"
+          "$RUNNER_TEMP/courses"
       - name: Install night lighting probes in the disposable simulator checkout
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]')
         run: |
           cp scripts/NightLightingShots.swift NitroDrift/Rendering/
+          cat >> NitroDrift/Gameplay/GameSession.swift <<'SWIFT'
+
+          extension GameSession {
+              func showLegendForProbe() {
+                  bestTimes = Dictionary(uniqueKeysWithValues: (1...24).map { (String($0), 15.0) })
+              }
+          }
+          SWIFT
           cat >> NitroDrift/UI/SharedViews.swift <<'SWIFT'
 
           extension RacingTouchControl {
@@ -146,7 +156,7 @@ jobs:
             echo "Missing simulator signal $1"
             return 1
           }
-          for screen in settings reverse map mapgate garage custom wraps levels challenge cleared medals ghost home career events dispatch pickup delivery paid relay tour photo; do
+          for screen in settings reverse map mapgate garage custom wraps plates levels challenge cleared medals ghost home career events dispatch pickup delivery paid relay tour photo lab editor labmap labgate labfinish legend combo; do
             wait_for_capture "$screen-ready"
             sleep 1
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/pbr-live-$screen.png"

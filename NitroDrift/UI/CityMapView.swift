@@ -151,6 +151,15 @@ struct CityMapView: View {
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.72))
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 3)
+            } else if let race = session.courseRace {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text(race.course.label).font(.headline).foregroundStyle(NitroTheme.lilac)
+                    Text(race.progress)
+                    Text(String(format: "%.1f s left", session.sprintTime)).foregroundStyle(NitroTheme.orange)
+                    if let best = race.prior { Text(String(format: "Best %.2f s", best.total)) }
+                    if let last = race.splits.last { Text(String(format: "Split %.2f s", last)) }
+                    Label("Next gate", systemImage: "circle.fill").foregroundStyle(NitroTheme.orange)
+                }.font(.caption.bold()).frame(maxWidth: .infinity, alignment: .leading)
             } else if let run = session.delivery {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(run.job.name).font(.headline).foregroundStyle(NitroTheme.lime)

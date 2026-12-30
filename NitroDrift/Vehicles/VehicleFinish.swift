@@ -87,34 +87,79 @@ enum VehicleFinish {
     _surface.emission.rgb += float3(0.014, 0.028, 0.052) * ndGlassSky * ndGlassSky;
     """
 
-    private static let plateImage: UIImage = {
+    // The picker and the in-world mesh use the very same texture. Bound
+    // memory to two sets of six designs even after many label changes.
+    private static let plates: NSCache<NSString, UIImage> = {
+        let cache = NSCache<NSString, UIImage>()
+        cache.countLimit = 12
+        return cache
+    }()
+
+    static func plateImage(_ plate: GarageLook.Plate) -> UIImage {
+        let key = (plate.theme.rawValue + "/" + plate.text) as NSString
+        if let image = plates.object(forKey: key) { return image }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
+        format.opaque = true
         let size = CGSize(width: 448, height: 100)
-        return UIGraphicsImageRenderer(size: size, format: format).image { context in
-            UIColor(white: 0.58, alpha: 1).setFill()
+        let image = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
+            let ink = UIColor(red: 0.035, green: 0.05, blue: 0.085, alpha: 1)
+            let white = UIColor(white: 0.96, alpha: 1)
+            let cyan = GarageLook.Accent.cyan.color
+            let pink = GarageLook.Accent.pink.color
+            let colors: (base: UIColor, type: UIColor, badge: UIColor)
+            switch plate.theme {
+            case .stock:   colors = (ink, white, .orange)
+            case .pulse:   colors = (ink, cyan, pink)
+            case .alpine:  colors = (white, ink, .systemBlue)
+            case .solar:   colors = (GarageLook.Accent.amber.color, ink, .systemRed)
+            case .circuit: colors = (ink, GarageLook.Accent.lime.color, white)
+            case .vice:    colors = (UIColor(red: 0.25, green: 0.035, blue: 0.32, alpha: 1), white, cyan)
+            }
+            UIColor(white: 0.6, alpha: 1).setFill()
             context.fill(CGRect(origin: .zero, size: size))
-            UIColor(red: 0.035, green: 0.05, blue: 0.08, alpha: 1).setFill()
-            context.fill(CGRect(x: 5, y: 5, width: 438, height: 90))
-            let text = NSAttributedString(string: "NITRO", attributes: [
-                .foregroundColor: UIColor(white: 0.94, alpha: 1),
-                .font: UIFont.monospacedSystemFont(ofSize: 86, weight: .heavy), .kern: 13
+            colors.base.setFill()
+            UIBezierPath(roundedRect: CGRect(x: 5, y: 5, width: 438, height: 90), cornerRadius: 7).fill()
+            let spacing: CGFloat = plate.text.count == 6 ? 5 : 13
+            let text = NSAttributedString(string: plate.text, attributes: [
+                .foregroundColor: colors.type,
+                .font: UIFont.monospacedSystemFont(ofSize: 86, weight: .heavy), .kern: spacing
             ])
             let extent = text.size()
-            text.draw(at: CGPoint(x: (size.width - extent.width + 13) * 0.5,
+            text.draw(at: CGPoint(x: (size.width - extent.width + spacing) * 0.5,
                                   y: (size.height - extent.height) * 0.5))
-            UIColor.orange.setFill()
-            for x in [25, 408] {
-                context.fill(CGRect(x: x, y: 24, width: 15, height: 52))
+            for side in 0...1 {
+                cg.saveGState()
+                if side == 1 {
+                    cg.translateBy(x: size.width, y: 0)
+                    cg.scaleBy(x: -1, y: 1)
+                }
+                colors.badge.setFill()
+                switch plate.theme {
+                case .circuit:
+                    for row in 0..<6 {
+                        context.fill(CGRect(x: row.isMultiple(of: 2) ? 19 : 30,
+                                            y: CGFloat(17 + row * 11), width: 11, height: 11))
+                    }
+                case .pulse, .vice:
+                    for stripe in 0..<4 {
+                        if stripe == 2 { (plate.theme == .vice ? pink : cyan).setFill() }
+                        context.fill(CGRect(x: 18, y: CGFloat(20 + stripe * 16), width: 23, height: 11))
+                    }
+                default:
+                    context.fill(CGRect(x: 25, y: 24, width: 15, height: 52))
+                }
+                cg.restoreGState()
             }
         }
-    }()
+        plates.setObject(image, forKey: key)
+        return image
+    }
 
     static func rearPlate() -> SCNMaterial {
         let plate = SCNMaterial()
-        plate.diffuse.contents = plateImage
         plate.diffuse.mipFilter = .linear
-        plate.emission.contents = plateImage
         plate.emission.intensity = 0.24
         plate.emission.mipFilter = .linear
         plate.metalness.contents = 0.23

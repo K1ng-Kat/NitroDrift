@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-enum GamePhase { case menu, driving, garage, settings, events, levels, career, leaderboard, dispatch }
+enum GamePhase { case menu, driving, garage, settings, events, levels, career, leaderboard, dispatch, lab }
 
 enum StreetTimeOfDay: String, CaseIterable, Identifiable {
     case sunset = "Golden Hour"
@@ -29,6 +29,7 @@ enum GraphicsQuality: String, CaseIterable, Identifiable {
 }
 enum DriveMode: String, CaseIterable {
     case freeRide = "Free Ride"
+    case lab = "Route Lab"
     case series = "Street Series"
     case tour = "City Tour"
     case speedTraps = "Speed Traps"
@@ -119,6 +120,9 @@ struct RaceResult: Identifiable {
 }
 
 final class GameSession: ObservableObject {
+    @Published var courseBook = CourseBook()
+    var selectedCourse = CustomCourse.featured[0].route
+    @Published var courseRace: CourseRace?
     @Published var delivery: DeliveryRun?
     @Published var deliveryRecords: [String: DeliveryRecord] = {
         guard let saved = UserDefaults.standard.data(forKey: "dispatch.log.v1") else { return [:] }
@@ -270,6 +274,13 @@ final class GameSession: ObservableObject {
 
     func start(_ selection: DriveMode) {
         previousBest = selection == .series ? bestTimes[String(currentLevel.id)] : eventTimes[selection.rawValue]
+        if selection == .lab {
+            let best = courseBook.best(selectedCourse)
+            previousBest = best?.total
+            courseRace = CourseRace(course: selectedCourse, prior: best, day: CustomCourse.day())
+        } else {
+            courseRace = nil
+        }
         dispatchOpen = false
         delivery = nil
         resetMap()
@@ -286,6 +297,7 @@ final class GameSession: ObservableObject {
         photoMode = false
         frameRate = 0
         sprintTime = Double(selection.eventDetails.time)
+        if selection == .lab { sprintTime = Double(selectedCourse.seconds) }
         if selection == .series { sprintTime = Double(currentLevel.seconds) }
         sprintDistance = 0
         raceElapsed = 0
@@ -360,6 +372,12 @@ final class GameSession: ObservableObject {
             return
         }
         sprintTime = max(0, sprintTime - delta)
+        if mode == .lab {
+            if sprintTime <= 0 {
+                completeEvent(won: false, distance: courseRace?.splits.count ?? 0, title: "TIME’S UP", reward: 0)
+            }
+            return
+        }
         if mode == .series {
             if currentLevel.goal == .distance { sprintDistance += max(0, meters) }
             let score = levelScore
@@ -508,6 +526,7 @@ final class GameSession: ObservableObject {
 
     func goToMenu() {
         Career.shared.flush()
+        courseRace = nil
         dispatchOpen = false
         delivery = nil
         photoMode = false
@@ -522,6 +541,11 @@ final class GameSession: ObservableObject {
     }
 
     func resetCar() {
+        // A teleport could bypass a long leg. Reset the clock and gates together.
+        if mode == .lab && phase == .driving {
+            start(.lab)
+            return
+        }
         if delivery?.pickup == false { cancelDelivery() }
         resetMap()
         refreshRoute()

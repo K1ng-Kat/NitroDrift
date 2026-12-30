@@ -4,12 +4,13 @@ import Foundation
 struct CityPart {
     enum Surface: Int {
         case steel, brick, concrete, glass, tower, shop, canvas, sign, lamp, signal, ac, tank
-        case cementTrim, enamel, polymer, lightStrip, clock
+        case cementTrim, enamel, polymer, lightStrip, clock, paper, carriage, gondola
     }
     let center: SIMD4<Float> // xyz in block space, surface
     let size: SIMD4<Float>   // width, height, depth, rotation about Y
     let tint: SIMD4<Float>   // sRGB, surface parameter
-    let slope: SIMD4<Float>  // local rise per metre along X and Z
+    let slope: SIMD4<Float>  // local rise per metre along X and Z, motion, pivot
+    enum Motion: Int { case fixed, wheel, cabin, train, lantern }
 }
 
 /// Streets are 150 m apart. Work in a storefront's coordinates, +Z towards
@@ -103,7 +104,23 @@ final class CityArchitecture {
             }
             street()
             // One owner per span, with a matching pole on the opposite side.
-            if edge < 2 && (edge == 0 ? z : x) < 375 { cables() }
+            if edge < 2 && (edge == 0 ? z : x) < 375 {
+                // Festival lights line the cross streets but leave the north
+                // and south approaches to the station clock unobscured.
+                let festival = district == .westEnd && (edge == 0 || (x == -375 && z == -75))
+                cables(lanterns: festival)
+            }
+            if edge == 1 && buildings {
+                // These spans cross north/south avenues in block coordinates.
+                side = 0
+                if z == -225 && (x == 75 || x == 225) {
+                    elevatedLine(street: Float(x + 75))
+                }
+                if z == 75 && (x == 75 || x == 225) {
+                    dockCrane()
+                }
+                side = edge
+            }
         }
         side = 0
         if buildings {
@@ -117,7 +134,7 @@ final class CityArchitecture {
     init(site: CitySite) {
         seed = 0x5eed &+ UInt64(site.rawValue)
         switch site {
-        case .arcade: arcade()
+        case .arcade: arcade(); observationWheel()
         case .prism: prism()
         case .clockworks: clockworks()
         case .skybridge: skybridge()
@@ -166,7 +183,8 @@ final class CityArchitecture {
                       _ w: Float, _ h: Float, _ d: Float, _ color: Int,
                       _ surface: CityPart.Surface = .steel, _ param: Int = 0,
                       riseX: Float = 0, riseZ: Float = 0, turn: Int = 0,
-                      round: Bool = false, detail: Bool = false) {
+                      round: Bool = false, detail: Bool = false,
+                      motion: CityPart.Motion = .fixed, pivot: Float = 0) {
         let position: SIMD2<Float>
         switch side {
         case 0: position = [x, z]
@@ -179,7 +197,7 @@ final class CityArchitecture {
             size: [w, h, d, Float(side + turn) * .pi / 2],
             tint: [Float(color >> 16) / 255, Float((color >> 8) & 255) / 255,
                    Float(color & 255) / 255, Float(param)],
-            slope: [riseX, riseZ, 0, 0])
+            slope: [riseX, riseZ, Float(motion.rawValue), pivot])
         if round { cylinders.append(item) }
         else if detail { details.append(item) }
         else { boxes.append(item) }
@@ -222,6 +240,17 @@ final class CityArchitecture {
                 part(x, roof + 0.9, 55.4, w * 0.72, 1.15, 1.5, trim, .cementTrim)
                 part(x, roof + 1.95, 55.3, w * 0.46, 1, 1.5, ledge, .cementTrim)
                 part(x, roof + 0.95, 56.2, w * 0.64, 0.14, 0.14, 0xf4ae56, .lightStrip)
+                if lot == 3 {
+                    // Stepped, gold-tipped fins frame the hotel cornices.
+                    for i in -2...2 {
+                        let u = x + Float(i) * 1.23
+                        let height = 8 - Float(abs(i)) * 1.47
+                        let y = roof + height / 2 - 2
+                        part(u, y, 56.58, 1.08, height, 1.32, 0x826c52)
+                        part(u, y, 57.29, 0.22, height, 0.16, 0xffae39, .lightStrip)
+                        part(u, y + height / 2, 56.57, 1.15, 0.21, 1.61, 0xffdc8f, .lightStrip)
+                    }
+                }
             case .skylineEast:
                 part(x - w / 2 + 0.29, 4.6 + h / 2, 56.35, 0.18, h, 0.24,
                      lot.isMultiple(of: 2) ? 0x28b6e9 : 0x4279b6, .lightStrip)
@@ -440,21 +469,32 @@ final class CityArchitecture {
         }
     }
 
-    private func cables() {
+    private func cables(lanterns: Bool) {
         // Span both sides of a 24 m road. The end posts coincide with the
         // paired lamps; adjacent segments share the exact same endpoint.
+        let lift: Float = lanterns ? 2.8 : 0
         for u: Float in [-36, 36] {
             for z: Float in [61.8, 88.2] {
-                part(u, 9, z, 0.13, 2.1, 0.13, steel, detail: true)
+                part(u, 9 + lift * 0.5, z, 0.13, 2.1 + lift, 0.13, steel, detail: !lanterns)
             }
             for j in 0..<2 {
                 let sag: Float = j == 0 ? 1.12 : 1.86
-                func height(_ t: Float) -> Float { 10 - sag * 4 * t * (1 - t) }
+                func height(_ t: Float) -> Float { 10 + lift - sag * 4 * t * (1 - t) }
                 for i in 0..<10 {
                     let a = height(Float(i) / 10)
                     let b = height(Float(i + 1) / 10)
                     part(u, (a + b) / 2, 61.8 + (Float(i) + 0.5) * 2.64,
-                         0.042, 0.042, 2.64, 0x20232b, .polymer, riseZ: (b - a) / 2.64, detail: true)
+                         0.042, 0.042, 2.64, 0x20232b, .polymer, riseZ: (b - a) / 2.64,
+                         detail: !lanterns || j == 0)
+                    if lanterns && j == 1 && i > 0 {
+                        let v = 61.8 + Float(i) * 2.64
+                        let gold = (i + (u > 0 ? 0 : 1)).isMultiple(of: 3)
+                        let color = gold ? 0xffb636 : 0xff3421
+                        let h: Float = gold ? 1.12 : 1.47
+                        part(u, a - h * 0.5, v, 0.92, h, 0.92, color, .paper, round: true, motion: .lantern)
+                        // Only the brass downlights enter the local light grid.
+                        if gold { part(u, a - h, v, 0.4, 0.08, 0.4, 0xc76b26, .lamp, motion: .lantern) }
+                    }
                 }
             }
         }
@@ -470,16 +510,131 @@ extension CityArchitecture {
     }
 
     private func beam(_ x1: Float, _ y1: Float, _ x2: Float, _ y2: Float,
-                      at z: Float, width: Float, color: Int, surface: CityPart.Surface = .steel) {
+                      at z: Float, width: Float, color: Int, surface: CityPart.Surface = .steel,
+                      motion: CityPart.Motion = .fixed, pivot: Float = 0) {
         let slope = (y2 - y1) / (x2 - x1)
         let height = width * sqrt(1 + slope * slope)
-        part((x1 + x2) / 2, (y1 + y2) / 2, z, abs(x2 - x1), height, width, color, surface, riseX: slope)
+        part((x1 + x2) / 2, (y1 + y2) / 2, z, abs(x2 - x1), height, width, color, surface,
+             riseX: slope, motion: motion, pivot: pivot)
     }
 
     private func downlights(_ y: Float, color: Int) {
         for x: Float in [-8, 0, 8] {
             part(x, y, 0, 1.8, 0.13, 0.44, color, .lamp)
         }
+    }
+
+    /// A revolving double rim and sixteen independently level cabins.
+    /// Both A-frames stand on the footpaths behind the arcade entrance.
+    private func observationWheel() {
+        let hub: Float = 37, z: Float = -48
+        let blue = 0x2fd5ff, pink = 0xff236e
+        for face: Float in [-1, 1] {
+            let plane = z + face * 1.87
+            for s: Float in [-1, 1] {
+                let x = s * 15.6
+                part(x, 6, plane, 1.54, 12, 1.46, 0x48527a)
+                part(x, 0.85, plane, 2.24, 1.7, 2.26, 0x93809f, .cementTrim)
+                part(x, 6.4, plane + face * 0.76, 0.21, 9.5, 0.11, pink, .lightStrip)
+                beam(x, 11.45, 0, hub, at: plane, width: 0.91, color: 0x657194)
+                beam(x, 11.45, 0, hub, at: plane + face * 0.5,
+                     width: 0.17, color: 0x7657cf, surface: .lightStrip)
+            }
+            part(0, hub, plane + face * 0.54, 2.13, 2.13, 0.22, blue, .lightStrip)
+            part(0, hub, plane + face * 0.73, 1.5, 1.5, 0.24, 0x221333)
+            part(0, hub, plane + face * 0.88, 0.84, 0.84, 0.12, pink, .lightStrip)
+        }
+        part(0, hub, z, 1.79, 1.79, 4.33, 0x3f3751)
+        let step = Float.pi / 16
+        for i in 0..<32 {
+            let a = Float(i) * step
+            let b = Float(i + 1) * step
+            for radius: Float in [12.7, 14.85] {
+                beam(radius * cos(a), hub + radius * sin(a), radius * cos(b), hub + radius * sin(b),
+                     at: z, width: radius < 14 ? 0.16 : 0.29,
+                     color: radius < 14 ? pink : blue, surface: .lightStrip, motion: .wheel, pivot: hub)
+            }
+            if i.isMultiple(of: 2) {
+                // Offset the radial beams by half a division to keep even
+                // the steepest sheared prism well away from a vertical line.
+                let angle = a + step * 0.5
+                let dx = cos(angle), dy = sin(angle)
+                beam(0, hub, 16.25 * dx, hub + 16.25 * dy, at: z, width: 0.13,
+                     color: i.isMultiple(of: 4) ? 0xcb42b2 : 0x3785cb, surface: .lightStrip,
+                     motion: .wheel, pivot: hub)
+                part(16.37 * dx, hub + 16.37 * dy, z, 2.32, 2.06, 2.65,
+                     i.isMultiple(of: 4) ? pink : blue, .gondola, motion: .cabin, pivot: hub)
+            }
+        }
+    }
+
+    /// Eastbound trains emerge from the lit tunnel mouths in Skyline East.
+    /// The concrete deck is higher than the highest driving camera.
+    private func elevatedLine(street: Float) {
+        let z: Float = -28, cyan = 0x3cd9ff
+        part(75, 16.98, z, 39, 1.29, 4.53, 0x486583, .cementTrim)
+        for s: Float in [-1, 1] {
+            let x = 75 + s * 17.9
+            part(x, 16.86, z, 2.42, 2.37, 6.03, 0x7895ae)
+            part(x, 20, z, 2.37, 5.72, 5.99, 0x12172c)
+            part(x, 22.74, z, 2.74, 0.62, 6.42, 0x5187a6)
+            part(x - s * 1.26, 20.13, z, 0.27, 4.91, 4.93, 0x0a1021, .enamel)
+            for face: Float in [-1, 1] {
+                part(x, 20, z + face * 3.09, 0.32, 5.41, 0.19, cyan, .lightStrip)
+                beam(75 + s * 18, 12.86, 75 + s * 13.7, 16.5, at: z + face * 1.76,
+                     width: 0.62, color: 0x6699b6)
+            }
+            part(75, 17.42, z + s * 2.32, 36, 0.18, 0.15, cyan, .lightStrip)
+            part(75, 17.64, z + s * 0.87, 37, 0.23, 0.23, 0x7f899a)
+        }
+        for s: Float in [-1, 1] {
+            let x = 75 + s * 6.6
+            part(x, 19.83, z, 12.97, 3.49, 3.47, 0xc9ebf6, .carriage,
+                 motion: .train, pivot: street)
+            part(x, 21.74, z, 9.31, 0.35, 2.78, 0x33768f, motion: .train, pivot: street)
+            part(x, 17.91, z, 11.42, 0.35, 2.47, 0x17344f, motion: .train, pivot: street)
+            for face: Float in [-1, 1] {
+                part(x, 18.68, z + face * 1.77, 12.94, 0.17, 0.1, 0x18bdff, .lightStrip,
+                     motion: .train, pivot: street)
+                part(x + s * 6.45, 18.94, z + face * 1.3, 0.22, 0.22, 0.61,
+                     s > 0 ? 0xc9fdff : 0xff3f31, .lightStrip, motion: .train, pivot: street)
+            }
+        }
+    }
+
+    /// A lattice boom and container slung above the road into the port.
+    private func dockCrane() {
+        let z: Float = 46
+        let orange = 0xe46121, gold = 0xff9629
+        for s: Float in [-1, 1] {
+            let v = z + s * 1.58
+            part(59.68, 13.73, v, 1.1, 27.46, 1.07, orange, .enamel)
+            part(59.68, 1.4, v, 1.7, 2.8, 1.76, 0x55454c, .cementTrim)
+            beam(59.68, 16.07, 68.42, 24.8, at: v, width: 0.66, color: orange, surface: .enamel)
+            for h: Float in [24.76, 27.66] {
+                part(70, h, v, 25, 0.54, 0.51, orange, .enamel)
+            }
+            for i in 0..<9 {
+                let x = 57.5 + Float(i) * 2.77
+                let up = i.isMultiple(of: 2)
+                beam(x, up ? 24.76 : 27.66, x + 2.77, up ? 27.66 : 24.76,
+                     at: v, width: 0.25, color: 0xe47b2e, surface: .enamel)
+            }
+            part(70, 24.7, v + s * 0.29, 25, 0.13, 0.12, gold, .lightStrip)
+            part(76 + s * 2.53, 22.32, z, 0.11, 4.53, 0.11, 0x48515a)
+            part(76 + s * 2.53, 24.56, z, 0.88, 0.83, 3.91, 0x7c848a)
+        }
+        part(60, 27.95, z, 1.22, 0.49, 1.22, 0xff4426, .lamp)
+        part(76, 20.17, z, 7, 0.35, 2.71, gold, .enamel)
+        part(76, 18.56, z, 6.57, 2.87, 2.56, 0x216e95, .enamel)
+        for i in -7...7 {
+            part(76 + Float(i) * 0.41, 18.56, z, 0.16, 2.7, 2.74, 0x37809a)
+        }
+        for s: Float in [-1, 1] {
+            part(76 + s * 3.17, 18.56, z, 0.22, 2.87, 2.85, 0x86c8d9)
+            part(76 + s * 2.94, 17.36, z, 0.46, 0.17, 2.79, gold, .lightStrip)
+        }
+        part(76, 18.6, z, 4.72, 1.18, 2.79, 0x2ca5cb, .sign, 23)
     }
 
     /// A three-bay arcade marquee with a stepped, backlit pixel crown.

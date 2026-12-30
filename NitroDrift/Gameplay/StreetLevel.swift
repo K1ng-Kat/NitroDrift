@@ -2,13 +2,49 @@ import Foundation
 
 /// Unlock the next driving challenge on a win. Replays retain the best time.
 struct StreetLevel: Identifiable {
-    enum Goal { case distance, speed, drift, boost, fast }
+    enum Goal: Equatable {
+        case distance, speed, drift, boost, fast
+        case combo([Requirement])
+    }
+
+    /// Combo goals can be completed in any order in a single attempt.
+    /// Speed is the peak for the run, so braking into a drift keeps it.
+    struct Requirement: Equatable {
+        let metric: Career.Metric
+        let amount: Int
+
+        init(_ metric: Career.Metric, _ amount: Int) {
+            self.metric = metric
+            self.amount = amount
+        }
+
+        var unit: String {
+            switch metric {
+            case .meters: return "m"
+            case .speed: return "km/h"
+            case .drift: return "drift"
+            case .boost: return "m nitro"
+            case .fast: return "m at 120+ km/h"
+            default: return metric.rawValue
+            }
+        }
+
+        func value(_ run: Career.Stats, drift: Int) -> Int {
+            // The active drift score lives in GameSession, not the lifetime ledger.
+            metric == .drift ? drift : metric.value(in: run)
+        }
+    }
     let id: Int
     let title: String
     let goal: Goal
     let target: Int
     let seconds: Int
     let reward: Int
+
+    private static func combo(_ id: Int, _ title: String, _ goals: [Requirement],
+                              seconds: Int, reward: Int) -> StreetLevel {
+        StreetLevel(id: id, title: title, goal: .combo(goals), target: goals.count, seconds: seconds, reward: reward)
+    }
 
     static let all = [
         StreetLevel(id: 1, title: "First Run", goal: .distance, target: 400, seconds: 35, reward: 500),
@@ -28,10 +64,28 @@ struct StreetLevel: Identifiable {
         StreetLevel(id: 15, title: "Limit Break", goal: .speed, target: 200, seconds: 40, reward: 2400),
         StreetLevel(id: 16, title: "Rubber Burner", goal: .drift, target: 500, seconds: 100, reward: 2500),
         StreetLevel(id: 17, title: "High Stakes", goal: .fast, target: 1800, seconds: 90, reward: 2750),
-        StreetLevel(id: 18, title: "Grand Finale", goal: .distance, target: 3200, seconds: 115, reward: 3500)
+        StreetLevel(id: 18, title: "Grand Finale", goal: .distance, target: 3200, seconds: 115, reward: 3500),
+
+        combo(19, "Breakaway", [.init(.speed, 160), .init(.drift, 180)], seconds: 70, reward: 2800),
+        combo(20, "Long Burn", [.init(.boost, 350), .init(.meters, 2000)], seconds: 100, reward: 3000),
+        combo(21, "Switchback", [.init(.drift, 300), .init(.fast, 700)], seconds: 100, reward: 3250),
+        combo(22, "Launch Code", [.init(.speed, 190), .init(.boost, 420)], seconds: 80, reward: 3500),
+        combo(23, "Broadside", [.init(.drift, 400), .init(.meters, 2100)], seconds: 118, reward: 3750),
+        combo(24, "Triple Threat", [.init(.speed, 170), .init(.boost, 280), .init(.drift, 280)],
+              seconds: 110, reward: 4250),
+
+        combo(25, "Runaway", [.init(.speed, 180), .init(.boost, 400), .init(.meters, 2600)],
+              seconds: 120, reward: 4000),
+        combo(26, "Fishtail", [.init(.drift, 300), .init(.fast, 1500)], seconds: 115, reward: 4250),
+        combo(27, "Hot Streak", [.init(.speed, 190), .init(.fast, 2400)], seconds: 125, reward: 4500),
+        combo(28, "Firewall", [.init(.boost, 550), .init(.drift, 400)], seconds: 135, reward: 4750),
+        combo(29, "Red Shift", [.init(.speed, 200), .init(.drift, 375), .init(.meters, 3000)],
+              seconds: 140, reward: 5000),
+        combo(30, "City Legend", [.init(.boost, 500), .init(.drift, 500), .init(.meters, 4000)],
+              seconds: 175, reward: 6500)
     ]
 
-    static let chapters = ["Rookie", "Pro", "Elite"]
+    static let chapters = ["Rookie", "Pro", "Elite", "Master", "Legend"]
     static let perChapter = 6
 
     var objective: String {
@@ -41,17 +95,33 @@ struct StreetLevel: Identifiable {
         case .drift: return "Score \(target) drift points"
         case .boost: return "Nitro for \(target) m"
         case .fast: return "\(target) m at 120+ km/h"
+        case .combo(let goals):
+            return goals.map { "\($0.amount) \($0.unit)" }.joined(separator: " + ")
         }
     }
 
-    func progress(meters: Double, speed: Int, drift: Int) -> Int {
+    func progress(meters: Double, speed: Int, drift: Int, run: Career.Stats = Career.shared.run) -> Int {
         switch goal {
         case .distance: return Int(meters)
         case .speed: return speed
         case .drift: return drift
-        case .boost: return Int(Career.shared.run.nitroMeters)
-        case .fast: return Int(Career.shared.run.fastMeters)
+        case .boost: return Int(run.nitroMeters)
+        case .fast: return Int(run.fastMeters)
+        case .combo(let goals):
+            var done = 0
+            for goal in goals where goal.value(run, drift: drift) >= goal.amount { done += 1 }
+            return done
         }
+    }
+
+    /// The counter reflects all completed requirements. Show the first
+    /// remaining target alongside it to keep the compact racing HUD legible.
+    func liveScore(_ value: Int, drift: Int, run: Career.Stats = Career.shared.run) -> String {
+        guard case .combo(let goals) = goal,
+              let next = goals.first(where: { $0.value(run, drift: drift) < $0.amount })
+        else { return score(value) }
+        let unit = next.metric == .fast ? "M 120+" : next.unit.uppercased()
+        return "\(value)/\(target) • \(next.value(run, drift: drift))/\(next.amount) \(unit)"
     }
 
     func score(_ value: Int) -> String {
@@ -62,6 +132,7 @@ struct StreetLevel: Identifiable {
         case .drift: unit = "DRIFT"
         case .boost: unit = "NITRO M"
         case .fast: unit = "M 120+"
+        case .combo: unit = "GOALS"
         }
         return "\(min(value, target))/\(target) \(unit)"
     }
@@ -73,7 +144,9 @@ extension StreetLevel {
     private static let goldTimes = [
         16, 9, 15, 46, 17, 40,
         24, 32, 18, 65, 50, 46,
-        46, 65, 38, 68, 68, 94
+        46, 65, 38, 68, 68, 94,
+        42, 67, 70, 50, 99, 67,
+        82, 103, 94, 97, 117, 145
     ]
     var goldTime: Int { Self.goldTimes[id - 1] }
     var silverTime: Int { (seconds + goldTime) / 2 }

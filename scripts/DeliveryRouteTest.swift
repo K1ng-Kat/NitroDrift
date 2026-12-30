@@ -25,11 +25,45 @@ struct DeliveryRouteTest {
                 precondition(dot >= 0, "\(job.name) requires a U-turn")
             }
         }
-        for level in StreetLevel.all {
+        precondition(StreetLevel.all.count == StreetLevel.chapters.count * StreetLevel.perChapter)
+        for (offset, level) in StreetLevel.all.enumerated() {
+            precondition(level.id == offset + 1 && level.seconds <= 180)
             precondition(level.goldTime > 0 && level.goldTime < level.silverTime && level.silverTime < level.seconds)
             precondition(level.stars(nil) == 0 && level.stars(Double(level.seconds)) == 1)
             precondition(level.stars(Double(level.silverTime)) == 2 && level.stars(Double(level.goldTime)) == 3)
+            if case .combo(let goals) = level.goal {
+                precondition(level.id > 18 && (2...3).contains(goals.count))
+                precondition(Set(goals.map(\.metric)).count == goals.count && level.target == goals.count)
+                // Check every subset, including finishing requirements out of
+                // order and a score one unit short of each individual target.
+                for mask in 0..<(1 << goals.count) {
+                    var run = Career.Stats()
+                    var drift = 0
+                    for (i, goal) in goals.enumerated() {
+                        let value = goal.amount - (mask & (1 << i) == 0 ? 1 : 0)
+                        switch goal.metric {
+                        case .meters: run.meters = Double(value)
+                        case .speed: run.topSpeed = value
+                        case .boost: run.nitroMeters = Double(value)
+                        case .fast: run.fastMeters = Double(value)
+                        case .drift: drift = value
+                        default: preconditionFailure("Unexpected campaign goal")
+                        }
+                    }
+                    let progress = level.progress(meters: 0, speed: 0, drift: drift, run: run)
+                    precondition(progress == mask.nonzeroBitCount)
+                    let detail = level.liveScore(progress, drift: drift, run: run)
+                    if progress == level.target {
+                        precondition(detail == level.score(level.target))
+                    } else {
+                        let next = goals.indices.first { mask & (1 << $0) == 0 }!
+                        precondition(detail.contains("\(goals[next].amount - 1)/\(goals[next].amount) "))
+                    }
+                }
+            } else {
+                precondition(level.id <= 18)
+            }
         }
-        print("PASS: delivery routes, stop order, star thresholds and existing best times")
+        print("PASS: delivery routes, stop order, medal thresholds, campaign IDs and all combo goal subsets")
     }
 }

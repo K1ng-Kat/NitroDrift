@@ -24,7 +24,7 @@ struct FinishView: View {
     }
     private var record: Bool {
         result.won && session.raceElapsed < (session.previousBest ?? .infinity)
-            && (session.mode == .series || DriveMode.events.contains(session.mode))
+            && (session.mode == .series || session.mode == .lab || DriveMode.events.contains(session.mode))
     }
 
     var body: some View {
@@ -58,6 +58,17 @@ struct FinishView: View {
                             }
                         }.font(.system(size: 14, weight: .black, design: .monospaced)).foregroundStyle(
                             NitroTheme.gold)
+                    }
+                    if let run = session.courseRace {
+                        HStack {
+                            Text(run.course.label)
+                            Spacer()
+                            if run.bonus > 0 { Text("BONUS +\(run.bonus) CR").foregroundStyle(NitroTheme.gold) }
+                            else if let old = run.prior, result.won {
+                                Text(String(format: "%+.2f s", session.raceElapsed - old.total))
+                                    .foregroundStyle(record ? NitroTheme.lime : NitroTheme.orange)
+                            }
+                        }.font(.system(size: 14, weight: .bold, design: .rounded)).foregroundStyle(NitroTheme.lilac)
                     }
                     HStack(alignment: .firstTextBaseline) {
                         Text(String(format: "%.2f s", session.raceElapsed))
@@ -97,6 +108,12 @@ struct FinishView: View {
                         NitroButton(title: "Stages", symbol: "flag.checkered", minimumHeight: 46) {
                             session.goToMenu()
                             session.phase = .levels
+                        }
+                    }
+                    if session.mode == .lab {
+                        NitroButton(title: "Route Lab", symbol: "map.fill", minimumHeight: 46) {
+                            session.goToMenu()
+                            session.phase = .lab
                         }
                     }
                     NitroButton(title: "Main menu", symbol: "house.fill", minimumHeight: 46) { session.goToMenu() }

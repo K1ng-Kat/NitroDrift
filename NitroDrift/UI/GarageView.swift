@@ -5,6 +5,8 @@ struct GarageView: View {
     @ObservedObject var session: GameSession
     let back: () -> Void
     @State private var purchase: CarStyle?
+    @State private var editingPlate = false
+    @State private var plateText = ""
     @ObservedObject private var garage = GarageStyle.shared
 
     var body: some View {
@@ -27,6 +29,8 @@ struct GarageView: View {
                             styling(width: panel, compact: compact)
                         case .wraps:
                             wraps(width: panel, compact: compact)
+                        case .plates:
+                            plates(compact: compact)
                         case .tune:
                             upgrades(compact: compact)
                         }
@@ -52,6 +56,23 @@ struct GarageView: View {
         } message: { style in
             Text("Add the \(style.title) to your garage and equip it now.")
         }
+        .alert("Edit plate", isPresented: $editingPlate) {
+            TextField("NITRO", text: Binding(
+                get: { plateText },
+                set: { plateText = GarageLook.Plate.normalize($0) }
+            ))
+            .keyboardType(.asciiCapable)
+            .textInputAutocapitalization(.characters)
+            .autocorrectionDisabled()
+            Button("Save") {
+                let theme = garage.look(for: session.carStyle).plate.theme
+                if !plateText.isEmpty { change(\.plate, to: GarageLook.Plate(plateText, theme: theme)) }
+            }
+            .disabled(plateText.isEmpty)
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Use 1–6 letters (A–Z) or numbers (0–9).")
+        }
     }
 
     private func header(narrow: Bool) -> some View {
@@ -76,6 +97,7 @@ struct GarageView: View {
                 tab(.tune, "Tune", "wrench.and.screwdriver.fill", narrow: narrow)
                 tab(.style, "Style", "paintpalette.fill", narrow: narrow)
                 tab(.wraps, "Wraps", "square.stack.3d.up.fill", narrow: narrow)
+                tab(.plates, "Plate", "rectangle.and.pencil.and.ellipsis", narrow: narrow)
             }
             .padding(3)
             .background(.black.opacity(0.8), in: Capsule())
@@ -97,13 +119,13 @@ struct GarageView: View {
     private func tab(_ mode: GarageStyle.Tab, _ name: String, _ symbol: String, narrow: Bool) -> some View {
         let selected = garage.tab == mode
         return Button { garage.tab = mode } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 if !narrow { Image(systemName: symbol) }
                 Text(name.uppercased())
             }
             .font(.system(size: 12, weight: .black, design: .rounded))
             .tracking(0.7)
-            .frame(width: narrow ? 65 : 96, height: 38)
+            .frame(width: narrow ? 56 : 84, height: 38)
             .foregroundStyle(selected ? NitroTheme.background : .white)
             .background(selected ? NitroTheme.cyan : Color.clear, in: Capsule())
             .contentShape(Capsule())
@@ -278,6 +300,72 @@ struct GarageView: View {
                     preset(slot: slot, car: session.carStyle)
                 }
             }
+        }
+    }
+
+    private func plates(compact: Bool) -> some View {
+        let plate = garage.look(for: session.carStyle).plate
+        let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: 3)
+        return VStack(spacing: 6) {
+            section("REAR PLATE", session.carStyle.title)
+            Button {
+                plateText = plate.text
+                editingPlate = true
+            } label: {
+                VStack(spacing: 6) {
+                    Image(uiImage: VehicleFinish.plateImage(plate))
+                        .resizable().scaledToFit()
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .shadow(color: .black.opacity(0.58), radius: 4, y: 2)
+                    Label("Edit text", systemImage: "pencil")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .foregroundStyle(NitroTheme.cyan)
+                }
+                .padding(compact ? 6 : 10)
+                .background(.black.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+                .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.16)) }
+            }
+            .buttonStyle(NitroPressStyle())
+            .accessibilityLabel("Edit plate text, \(plate.text)")
+            Spacer(minLength: 0)
+            section("DESIGN", plate.theme.rawValue.capitalized)
+            LazyVGrid(columns: columns, spacing: 6) {
+                ForEach(GarageLook.Plate.Theme.allCases, id: \.self) { theme in
+                    let selected = plate.theme == theme
+                    let sample = GarageLook.Plate(plate.text, theme: theme)
+                    Button { change(\.plate, to: sample) } label: {
+                        VStack(spacing: 5) {
+                            Image(uiImage: VehicleFinish.plateImage(sample))
+                                .resizable().scaledToFit()
+                                .clipShape(RoundedRectangle(cornerRadius: 2))
+                                .accessibilityHidden(true)
+                            Text(theme.rawValue.capitalized)
+                                .font(.system(size: 11, weight: .bold, design: .rounded))
+                                .lineLimit(1).minimumScaleFactor(0.75)
+                                .foregroundStyle(selected ? NitroTheme.cyan : .white)
+                        }
+                        .padding(5)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(selected ? NitroTheme.cyan.opacity(0.18) : .white.opacity(0.065),
+                                    in: RoundedRectangle(cornerRadius: 9))
+                        .overlay {
+                            if selected { RoundedRectangle(cornerRadius: 9).strokeBorder(NitroTheme.cyan) }
+                        }
+                    }
+                    .buttonStyle(NitroPressStyle())
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            Spacer(minLength: 0)
+            Button { change(\.plate, to: GarageLook.Plate()) } label: {
+                Label("Restore stock", systemImage: "arrow.counterclockwise")
+                    .font(.system(size: 12, weight: .bold, design: .rounded))
+                    .frame(maxWidth: .infinity, minHeight: 38)
+                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(NitroPressStyle())
+            .disabled(plate == GarageLook.Plate())
+            .opacity(plate == GarageLook.Plate() ? 0.48 : 1)
         }
     }
 
