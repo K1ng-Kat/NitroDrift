@@ -17,6 +17,7 @@ final class StreetSystems {
         let horizontal: Bool
         let isPolice: Bool
         var routeIndex: Int = 0
+        var pass = ClosePass()
     }
 
     static let checkpoints: [(Double, Double)] = [
@@ -57,6 +58,7 @@ final class StreetSystems {
     private let paintwork = NSHashTable<SCNMaterial>.weakObjects()
     private var lastMode: DriveMode = .freeRide
     private var coolDown = 0.0
+    private(set) var cleanPass = false
     private var tickTime = 0.0
     private var signalTime = 0.0
     let citySignals = CitySignals()
@@ -71,7 +73,11 @@ final class StreetSystems {
         lastMode = mode
         coolDown = 0
         tickTime = 0
-        traffic.forEach { $0.node.isHidden = false }
+        cleanPass = false
+        for i in traffic.indices {
+            traffic[i].node.isHidden = false
+            traffic[i].pass = ClosePass()
+        }
         if let rival { rival.node.removeFromParentNode() }
         rival = nil
         police.forEach { $0.node.removeFromParentNode() }
@@ -145,22 +151,31 @@ final class StreetSystems {
             if session.district != district { session.district = district }
         }
 
-        guard coolDown <= 0 else { return 0 }
-        let allCars = traffic + (rival.map { [$0] } ?? []) + police
-        for bot in allCars {
-            let distance = hypot(bot.x - x, bot.z - z)
-            if distance < 3.1 {
-                coolDown = 1.0
-                session.damage = min(100, session.damage + min(25, abs(speed - bot.speed) * 0.3 + 8))
-                session.feedback(.heavy)
-                if session.soundEnabled { AudioDirector.shared.play(.crash) }
-                if session.mode == .pursuit && bot.isPolice {
-                    session.heat = min(100, session.heat + 23)
-                }
-                return 0.39
+        // Check the arrays in place instead of concatenating all vehicles
+        // into a new collection every frame. Preserve impact priority.
+        cleanPass = false
+        let scoring = session.scoringSkills
+        var hit: MovingCar?
+        for i in traffic.indices {
+            let dx = traffic[i].x - x, dz = traffic[i].z - z
+            let d = dx * dx + dz * dz
+            if traffic[i].pass.check(distanceSquared: d, speed: speed, enabled: scoring && coolDown <= 0) {
+                cleanPass = true
             }
+            if hit == nil && d < 3.1 * 3.1 { hit = traffic[i] }
         }
-        return 0
+        guard coolDown <= 0 else { return 0 }
+        if hit == nil, let rival, hypot(rival.x - x, rival.z - z) < 3.1 { hit = rival }
+        if hit == nil { hit = police.first { hypot($0.x - x, $0.z - z) < 3.1 } }
+        guard let bot = hit else { return 0 }
+        coolDown = 1.0
+        session.damage = min(100, session.damage + min(25, abs(speed - bot.speed) * 0.3 + 8))
+        session.feedback(.heavy)
+        if session.soundEnabled { AudioDirector.shared.play(.crash) }
+        if session.mode == .pursuit && bot.isPolice {
+            session.heat = min(100, session.heat + 23)
+        }
+        return 0.39
     }
 
     private func updateCircuit(dt: Double, x: Double, z: Double, session: GameSession) {

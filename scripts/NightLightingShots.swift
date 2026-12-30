@@ -24,6 +24,17 @@ enum NightLightingShots {
             }
             return nil
         }
+        // Validate turn prompts through the seam between two laps.
+        let loop = CustomCourse.featured[1].route
+        var laps = CourseRace(course: loop, prior: nil, day: 1)
+        for i in 0..<loop.count {
+            precondition(laps.lap == 1 + i / loop.gates.count)
+            precondition(laps.next == CustomCourse.point(loop.gates[i % loop.gates.count]))
+            if i == loop.count - 1 { precondition(laps.turn == nil) }
+            else { precondition(laps.turn == "arrow.turn.up.right") }
+            _ = laps.pass(Double(i + 1))
+        }
+        precondition(laps.complete && laps.next == nil && laps.splits.count == loop.count)
         session.phase = .settings
         session.setHighFrameRate(false)
         precondition(!GameSession().highFrameRateEnabled)
@@ -270,7 +281,19 @@ enum NightLightingShots {
             case 26 where seen("labmap-seen"):
                 session.resetCar()
                 precondition(session.courseRace?.splits.isEmpty == true && session.raceElapsed == 0)
-                session.runCourse(CustomCourse.featured[0].route)
+                let last = CustomCourse.featured[0].route
+                session.runCourse(last)
+                let available = session.cash
+                // Miss the final gate by one tick. No rewards or recording.
+                for i in 0..<last.count {
+                    let point = CustomCourse.point(last.gates[i])
+                    session.raceElapsed = i < last.count - 1 ? Double(i + 1) : Double(last.seconds) + 0.01
+                    session.observeCourse(x: point.x, z: point.z)
+                }
+                session.checkCourseTimeout()
+                precondition(session.raceResult?.won == false && session.cash == available)
+                precondition(session.courseBook.best(last) == nil)
+                session.runCourse(last)
                 session.input.gas = true
                 stage = 27
             case 27 where session.courseRace?.splits.count == 1:
@@ -304,7 +327,42 @@ enum NightLightingShots {
                 stage = 33
             case 33 where seen("combo-seen"):
                 link.isPaused = false
-                NSLog("ND-PERF PASS plates, saved route, reset, three live checkpoints, time and ghost, Legend objectives")
+                session.goToMenu()
+                session.start(.freeRide)
+                session.input.gas = true
+                session.input.nitro = true
+                stage = 34
+            case 34 where (session.skillBanner?.score ?? 0) > 0 && session.toast == nil:
+                link.isPaused = true
+                session.input.gas = false
+                session.input.nitro = false
+                session.input.brake = true
+                mark("chain-ready")
+                stage = 35
+            case 35 where seen("chain-seen"):
+                link.isPaused = false
+                stage = 36
+            case 36 where (session.skillBanner?.payout ?? 0) > 0:
+                link.isPaused = true
+                precondition(UserDefaults.standard.integer(forKey: "skills.count") > 0)
+                mark("banked-ready")
+                stage = 37
+            case 37 where seen("banked-seen"):
+                session.goToMenu()
+                link.isPaused = false
+                UserDefaults.standard.set(true, forKey: "probe.stats")
+                session.phase = .career
+                mark("stats-ready")
+                stage = 38
+            case 38 where seen("stats-seen"):
+                UserDefaults.standard.set(1, forKey: "probe.settingsTab")
+                session.phase = .settings
+                mark("assists-ready")
+                stage = 39
+            case 39 where seen("assists-seen"):
+                UserDefaults.standard.removeObject(forKey: "probe.stats")
+                UserDefaults.standard.removeObject(forKey: "probe.settingsTab")
+                NSLog("ND-PERF PASS skills, plates, saved route, reset, three live checkpoints, time and ghost, Legend objectives")
                 timer.invalidate()
                 NSLog("ND-PERF PASS navigation, garage, wraps, medals, ghost, career, delivery, tour and photo mode")
                 mark("controls-done")
@@ -462,7 +520,7 @@ enum NightLightingShots {
         verifyChase()
         take("plateGT", SCNVector3(0.33,0.91,38.6), SCNVector3(0,0.62,37.1))
         take("lanterns", SCNVector3(-300, 2.45, -12), SCNVector3(-300, 6, -65))
-        take("metro", SCNVector3(300, 2.45, -215), SCNVector3(300, 12, -253))
+        take("metro", SCNVector3(150, 2.45, -213), SCNVector3(150, 13, -253))
         take("port", SCNVector3(300, 2.45, 165), SCNVector3(300, 9, 121))
         take("wheel", SCNVector3(0, 2.45, -80), SCNVector3(0, 26, -123))
         for site in CitySite.allCases {

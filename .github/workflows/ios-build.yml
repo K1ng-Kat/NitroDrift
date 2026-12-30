@@ -56,6 +56,8 @@ jobs:
           "$RUNNER_TEMP/delivery-routes"
           swiftc NitroDrift/World/{CitySite,CityMapGeometry,StreetRoute,CustomCourse}.swift scripts/CourseTest.swift -o "$RUNNER_TEMP/courses"
           "$RUNNER_TEMP/courses"
+          swiftc NitroDrift/Gameplay/SkillChain.swift scripts/SkillTest.swift -o "$RUNNER_TEMP/skills"
+          "$RUNNER_TEMP/skills"
       - name: Install night lighting probes in the disposable simulator checkout
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]')
         run: |
@@ -98,6 +100,15 @@ jobs:
                           NightLightingShots.drive(self, world: world, view: view)
                       }""")
           file.write_text(source)
+          # Select secondary tabs for coverage only in the disposable UI probe.
+          for view, initial, selection in [
+              ("DriveSettings", "var tab = 0", 'var tab = UserDefaults.standard.integer(forKey: "probe.settingsTab")'),
+              ("CareerView", "var selected: Career.Period? = .day", 'var selected: Career.Period? = UserDefaults.standard.bool(forKey: "probe.stats") ? nil : .day')
+          ]:
+              file = Path(f"NitroDrift/UI/{view}.swift")
+              source = file.read_text()
+              assert source.count(initial) == 1
+              file.write_text(source.replace(initial, selection))
           PY
       - name: Build for iOS Simulator
         run: |
@@ -156,7 +167,7 @@ jobs:
             echo "Missing simulator signal $1"
             return 1
           }
-          for screen in settings reverse map mapgate garage custom wraps plates levels challenge cleared medals ghost home career events dispatch pickup delivery paid relay tour photo lab editor labmap labgate labfinish legend combo; do
+          for screen in settings reverse map mapgate garage custom wraps plates levels challenge cleared medals ghost home career events dispatch pickup delivery paid relay tour photo lab editor labmap labgate labfinish legend combo chain banked stats assists; do
             wait_for_capture "$screen-ready"
             sleep 1
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/pbr-live-$screen.png"

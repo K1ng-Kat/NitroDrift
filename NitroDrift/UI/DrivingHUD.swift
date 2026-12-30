@@ -117,6 +117,8 @@ struct DrivingHUD: View {
                                 .lineLimit(1).minimumScaleFactor(0.70).padding(.horizontal,14).frame(height:34)
                                 .background(NitroTheme.background.opacity(0.92), in: Capsule())
                                 .overlay { Capsule().strokeBorder(NitroTheme.orange) }
+                        } else if let skill = session.skillBanner {
+                            SkillReadout(skill: skill, time: session.raceElapsed)
                         }
                         Spacer()
                     }
@@ -298,6 +300,35 @@ private struct RouteReadout: View {
         .lineLimit(1).minimumScaleFactor(0.66)
         .padding(.horizontal,10).padding(.vertical,6)
         .background(NitroTheme.background.opacity(0.9),in:RoundedRectangle(cornerRadius:10))
+    }
+}
+
+
+private struct SkillReadout: View {
+    let skill: SkillChain.Banner
+    let time: Double
+
+    var body: some View {
+        let tint = skill.payout > 0 ? NitroTheme.lime : skill.score > 0 ? NitroTheme.gold : NitroTheme.orange
+        VStack(spacing: 5) {
+            HStack(spacing: 9) {
+                Image(systemName: skill.payout > 0 ? "checkmark.circle.fill" : "flame.fill").foregroundStyle(tint)
+                Text(skill.name.uppercased()).italic()
+                if skill.score > 0 {
+                    Text(skill.score.formatted()).monospacedDigit().foregroundStyle(tint)
+                    Text(skill.payout > 0 ? "+\(skill.payout) CR" : "×\(skill.multiplier)")
+                        .foregroundStyle(tint)
+                }
+            }
+            if skill.multiplier > 0 {
+                ProgressView(value: max(0, min(1, (skill.expires - time) / SkillChain.window)))
+                    .tint(tint).frame(width: 150)
+            }
+        }
+        .font(.system(size: 12, weight: .black, design: .rounded))
+        .padding(.horizontal, 15).padding(.vertical, 7)
+        .background(NitroTheme.background.opacity(0.87), in: RoundedRectangle(cornerRadius: 13))
+        .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(tint.opacity(0.65)) }
     }
 }
 

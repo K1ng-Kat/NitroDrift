@@ -412,8 +412,22 @@ final class DrivingWorld {
             session.delivery?.clean = false
             session.notice("Cargo bumped  •  Base pay still available")
         }
-        session.observeStreets(x: positionX, z: positionZ, speed: velocity)
-        session.updateSprint(delta: dt, meters: velocity * dt)
+        if session.mode == .freeRide {
+            session.updateSkills(delta: dt, speed: velocity, sliding: slip > 0.075,
+                                 boosting: canNitro, closePass: streets.cleanPass, collision: hitWall || impact > 0)
+        }
+        // Evaluate custom splits at the clock time of this position. Give
+        // a gate reached exactly at the deadline precedence over timeout.
+        if session.mode == .lab {
+            session.updateSprint(delta: dt, meters: velocity * dt)
+            if session.raceResult == nil {
+                session.observeStreets(x: positionX, z: positionZ, speed: velocity)
+                session.checkCourseTimeout()
+            }
+        } else {
+            session.observeStreets(x: positionX, z: positionZ, speed: velocity)
+            session.updateSprint(delta: dt, meters: velocity * dt)
+        }
 
         hudElapsed += dt
         if hudElapsed >= 0.085 {

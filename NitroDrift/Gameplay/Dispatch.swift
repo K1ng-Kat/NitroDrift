@@ -10,6 +10,7 @@ extension GameSession {
     func accept(_ job: DeliveryJob) {
         if phase == .dispatch { start(.freeRide) }
         guard phase == .driving, mode == .freeRide, delivery == nil else { return }
+        clearSkills()
         delivery = DeliveryRun(job: job)
         dispatchOpen = false
         if isPaused { togglePause() }

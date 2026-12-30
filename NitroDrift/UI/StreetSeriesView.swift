@@ -118,20 +118,27 @@ struct StreetSeriesView: View {
         let available = session.unlocked(level)
         let best = session.bestTimes[String(level.id)]
         let active = available && best == nil
+        let combo = level.combined
         return Button { session.startLevel(level) } label: {
             HStack(spacing: compact ? 8 : 13) {
                 Text(String(format: "%02d", level.id))
                     .font(.system(size: compact ? 25 : 34, weight: .black, design: .rounded))
                     .italic()
                     .foregroundStyle(available ? NitroTheme.cyan : .white.opacity(0.38))
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: combo ? 2 : 4) {
                     HStack(spacing: 6) {
                         Text(level.title).font(.system(size: compact ? 14 : 17, weight: .black, design: .rounded))
+                        if combo {
+                            Text("\(level.seconds)s")
+                                .font(.system(size: compact ? 10 : 12, weight: .bold, design: .monospaced))
+                                .foregroundStyle(.white.opacity(0.75))
+                        }
                         if best != nil { StageStars(count: level.stars(best), size: compact ? 9 : 11) }
                     }
-                    Text("\(level.objective) in \(level.seconds) s")
-                        .font(.system(size: compact ? 11 : 13, weight: .medium, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.82))
+                    Text(combo ? level.objective : "\(level.objective) in \(level.seconds) s")
+                        .font(.system(size: compact ? 11 : combo ? 12 : 13, weight: .medium, design: .rounded))
+                        .lineLimit(combo ? 2 : 1).minimumScaleFactor(0.8).multilineTextAlignment(.leading)
+                        .foregroundStyle(.white.opacity(0.85))
                     HStack(spacing: 8) {
                         Text("\(level.reward) CR").foregroundStyle(NitroTheme.orange)
                         if let best { Text(String(format: "PB %.1fs", best)).foregroundStyle(NitroTheme.cyan) }
@@ -145,7 +152,7 @@ struct StreetSeriesView: View {
                     .foregroundStyle(available ? NitroTheme.cyan : .white.opacity(0.55))
             }
             .padding(.horizontal, compact ? 10 : 16)
-            .frame(height: height)
+            .frame(height: combo ? max(height, 76) : height)
             .lineLimit(1).minimumScaleFactor(0.76)
             .background(active ? NitroTheme.cyan.opacity(0.16) : NitroTheme.panel.opacity(0.88),
                         in: RoundedRectangle(cornerRadius: 15))

@@ -84,8 +84,8 @@ struct RouteLab: View {
 
     private var instruction: String {
         if !hint.isEmpty { return hint }
-        if course.closed { return "Loop closed  •  \(course.laps) of \(course.maxLaps) laps selected" }
-        if course.gates.count == CustomCourse.maxGates { return "10 gates  •  Route full" }
+        if course.closed { return "Loop closed  •  Tap New to build a route" }
+        if !(0..<49).contains(where: course.allows) { return "Route full  •  Undo to edit" }
         if course.gates.isEmpty { return "Tap a glowing junction to start" }
         return course.allows(CustomCourse.start) ? "Tap S to close the loop" : "Tap a lit dot to add a gate"
     }
@@ -157,7 +157,7 @@ struct RouteLab: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.system(size: tight ? 13 : 15, weight: .heavy, design: .rounded))
                     Text(today ? (session.courseBook.lastBonus < day ? "+1,200 CR BONUS" : "BONUS CLAIMED")
-                         : "\(route.meters) M  •  \(route.count) GATES")
+                         : saved ? route.code : "\(route.meters) M  •  \(route.count) GATES")
                         .foregroundStyle(today ? color : .white.opacity(0.7))
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                 }

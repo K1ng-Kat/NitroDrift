@@ -24,7 +24,9 @@ struct CustomCourse: Equatable, Identifiable {
     var code: String { "ND\(laps)-" + gates.map(Self.grid).joined() }
     var label: String {
         if let name = Self.featured.first(where: { $0.route == self })?.name { return name }
-        return (closed ? "Loop" : "Sprint") + " · " + (gates.last.map(Self.grid) ?? "D4")
+        let end = closed ? gates.dropLast().last : gates.last
+        let first = gates.first.map(Self.grid) ?? "D4"
+        return (closed ? "Loop" : "Sprint") + " · " + first + "–" + (end.map(Self.grid) ?? "D4")
     }
 
     static func point(_ id: Int) -> StreetPoint {
@@ -147,7 +149,10 @@ struct CourseBook {
     }
 
     var draft: CustomCourse? {
-        get { store.string(forKey: Self.key + "draft").flatMap { CustomCourse(code: $0) } }
+        get {
+            guard let raw = store.string(forKey: Self.key + "draft") else { return nil }
+            return raw == "ND1-" ? CustomCourse() : CustomCourse(code: raw)
+        }
         nonmutating set { store.set(newValue?.code, forKey: Self.key + "draft") }
     }
 
@@ -171,7 +176,12 @@ struct CourseBook {
         let code = course.code
         let prior = best(course)
         times.removeAll { $0.code == code }
-        times.insert(CourseTime(code: code, splits: (prior?.total ?? .infinity) < time ? prior!.splits : splits), at: 0)
+        let record = CourseTime(code: code, splits: splits)
+        if let prior, prior.total <= time {
+            times.insert(prior, at: 0)
+        } else {
+            times.insert(record, at: 0)
+        }
         if times.count > 36 {
             let kept = Set(pins.map(\.code) + CustomCourse.featured.map { $0.route.code })
             if let i = times.lastIndex(where: { !kept.contains($0.code) }) {

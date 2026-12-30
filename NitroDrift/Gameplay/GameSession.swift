@@ -120,6 +120,11 @@ struct RaceResult: Identifiable {
 }
 
 final class GameSession: ObservableObject {
+    var chain = SkillChain()
+    @Published var skillBanner: SkillChain.Banner?
+    @Published var skillsEnabled = UserDefaults.standard.object(forKey: "skillChains") as? Bool ?? true {
+        didSet { store.set(skillsEnabled, forKey: "skillChains") }
+    }
     @Published var courseBook = CourseBook()
     var selectedCourse = CustomCourse.featured[0].route
     @Published var courseRace: CourseRace?
@@ -207,8 +212,16 @@ final class GameSession: ObservableObject {
     @Published var cameraMode = 0
     @Published var isPaused = false
     @Published private(set) var isMapOpen = false
-    @Published var sprintTime = 90.0
-    @Published var sprintDistance = 0.0
+    // Keep exact clock and distance for scoring. The HUD displays tenths
+    // and whole metres, so identical text need not redraw at 120 Hz.
+    var sprintTime = 90.0 {
+        willSet {
+            if (sprintTime * 10).rounded() != (newValue * 10).rounded() { objectWillChange.send() }
+        }
+    }
+    var sprintDistance = 0.0 {
+        willSet { if Int(sprintDistance) != Int(newValue) { objectWillChange.send() } }
+    }
     @Published var bestSprintDistance: Int
     @Published var raceResult: RaceResult?
     @Published var hapticsEnabled: Bool
@@ -273,6 +286,7 @@ final class GameSession: ObservableObject {
     }
 
     func start(_ selection: DriveMode) {
+        clearSkills()
         previousBest = selection == .series ? bestTimes[String(currentLevel.id)] : eventTimes[selection.rawValue]
         if selection == .lab {
             let best = courseBook.best(selectedCourse)
@@ -372,12 +386,7 @@ final class GameSession: ObservableObject {
             return
         }
         sprintTime = max(0, sprintTime - delta)
-        if mode == .lab {
-            if sprintTime <= 0 {
-                completeEvent(won: false, distance: courseRace?.splits.count ?? 0, title: "TIME’S UP", reward: 0)
-            }
-            return
-        }
+        if mode == .lab { return }
         if mode == .series {
             if currentLevel.goal == .distance { sprintDistance += max(0, meters) }
             let score = levelScore
@@ -525,6 +534,7 @@ final class GameSession: ObservableObject {
     }
 
     func goToMenu() {
+        clearSkills()
         Career.shared.flush()
         courseRace = nil
         dispatchOpen = false
@@ -541,6 +551,7 @@ final class GameSession: ObservableObject {
     }
 
     func resetCar() {
+        clearSkills()
         // A teleport could bypass a long leg. Reset the clock and gates together.
         if mode == .lab && phase == .driving {
             start(.lab)

@@ -45,8 +45,13 @@ extension GameSession {
         start(.lab)
     }
 
+    func checkCourseTimeout() {
+        guard let run = courseRace, raceElapsed >= Double(run.course.seconds), raceResult == nil else { return }
+        completeEvent(won: false, distance: run.splits.count, title: "TIME’S UP", reward: 0)
+    }
+
     func observeCourse(x: Double, z: Double) {
-        guard var run = courseRace, let point = run.next, raceElapsed > 0,
+        guard var run = courseRace, let point = run.next, raceElapsed > 0, raceElapsed <= Double(run.course.seconds),
               hypot(x - point.x, z - point.z) < 15 else { return }
         let message = run.pass(raceElapsed)
         if run.complete {

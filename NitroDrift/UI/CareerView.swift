@@ -242,6 +242,7 @@ struct CareerView: View {
 
     private func stats(compact: Bool) -> some View {
         let stats = career.lifetime
+        let store = UserDefaults.standard
         let items = [
             ("Distance", String(format: "%.2f km", stats.meters / 1000)),
             ("Top speed", "\(stats.topSpeed) km/h"),
@@ -251,7 +252,10 @@ struct CareerView: View {
             ("At night", String(format: "%.2f km", stats.nightMeters / 1000)),
             ("Event wins", "\(stats.wins)"),
             ("Levels cleared", "\(session.bestTimes.count)/\(StreetLevel.all.count)"),
-            ("Best streak", career.longestStreak == 1 ? "1 day" : "\(career.longestStreak) days")
+            ("Best streak", career.longestStreak == 1 ? "1 day" : "\(career.longestStreak) days"),
+            ("Best chain", store.integer(forKey: "skills.best").formatted()),
+            ("Chains banked", store.integer(forKey: "skills.count").formatted()),
+            ("Skill credits", store.integer(forKey: "skills.credits").formatted() + " CR")
         ]
         return ScrollView {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 7), count: 3), spacing: 7) {

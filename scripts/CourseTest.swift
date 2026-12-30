@@ -14,6 +14,13 @@ struct CourseTest {
             precondition(CustomCourse(code: bad) == nil, bad)
         }
         var draft = CustomCourse()
+        book.draft = draft
+        precondition(CourseBook(store: store).draft == draft)
+        precondition(draft.add(10))
+        book.draft = draft
+        precondition(CourseBook(store: store).draft == draft)
+        draft.undo()
+        precondition(draft.gates.isEmpty)
         precondition(!draft.add(-1) && !draft.add(49))
         precondition(draft.add(10) && draft.add(12) && draft.add(26) && draft.add(24))
         draft.setLaps(2)
@@ -48,6 +55,9 @@ struct CourseTest {
             precondition(book.finish(item, splits: splits, day: day) == 1200)
             book = CourseBook(store: store)
             precondition(book.finish(item, splits: splits.map { $0 + 1 }, day: day) == 0)
+            var tied = splits
+            tied[0] -= 1
+            precondition(book.finish(item, splits: tied, day: day) == 0)
             precondition(book.best(item)?.splits == splits)
         }
         precondition(book.times.count == 36 && book.pins.count == CourseBook.capacity)

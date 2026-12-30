@@ -88,6 +88,11 @@ struct StreetLevel: Identifiable {
     static let chapters = ["Rookie", "Pro", "Elite", "Master", "Legend"]
     static let perChapter = 6
 
+    var combined: Bool {
+        if case .combo = goal { return true }
+        return false
+    }
+
     var objective: String {
         switch goal {
         case .distance: return "Drive \(target) m"
