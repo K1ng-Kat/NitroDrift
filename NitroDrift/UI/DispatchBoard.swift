@@ -34,25 +34,18 @@ struct DispatchBoard: View {
                             .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
                     }.accessibilityLabel("Back")
                     Text("DISPATCH").font(.system(size: 25, weight: .black)).fontWidth(.condensed).italic()
-                    Text("FREE RIDE").tracking(1.4).foregroundStyle(NitroTheme.lime)
+                    Spacer(minLength: 0)
+                    services(job, compact: compact)
                     Spacer(minLength: 0)
                     Label("\(session.deliveryRecords.count)/\(jobs.count)", systemImage: "checkmark.seal.fill")
                     Text("·").opacity(0.48)
                     Text("\(session.cash.formatted()) CR").foregroundStyle(NitroTheme.lime)
                 }.font(.system(size: 12, weight: .heavy, design: .monospaced))
                 HStack(alignment: .top, spacing: gap) {
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            VStack(spacing: 6) {
-                                ForEach(jobs) { item in
-                                    jobButton(item, selected: item.id == job.id, compact: compact)
-                                        .id(item.id)
-                                }
-                            }
-                        }.scrollIndicators(.hidden)
-                            .onAppear {
-                                if job.id != jobs[0].id { proxy.scrollTo(job.id, anchor: .center) }
-                            }
+                    VStack(spacing: 8) {
+                        ForEach(jobs.filter { $0.service == job.service }) { item in
+                            jobButton(item, selected: item.id == job.id, compact: compact)
+                        }
                     }.frame(width: width * 0.303)
                     map(job, compact: compact).frame(width: width * 0.385)
                     detail(job, compact: compact).frame(width: width * 0.312)
@@ -66,6 +59,27 @@ struct DispatchBoard: View {
         }
     }
 
+    private func services(_ selected: DeliveryJob, compact: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(DeliveryJob.Service.allCases, id: \.self) { service in
+                let active = service == selected.service
+                Button {
+                    let group = jobs.filter { $0.service == service }
+                    let unplayed = group.first { session.deliveryRecords[$0.id] == nil }
+                    selection = (unplayed ?? group.first)?.id
+                } label: {
+                    Text(service.rawValue)
+                        .font(.system(size: compact ? 12 : 14, weight: .bold, design: .rounded))
+                        .foregroundStyle(active ? NitroTheme.background : .white.opacity(0.82))
+                        .frame(width: compact ? 60 : 79, height: 36)
+                        .background(active ? NitroTheme.lime : .clear, in: RoundedRectangle(cornerRadius: 10))
+                }
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .disabled(session.delivery != nil)
+            }
+        }.padding(3).background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+    }
+
     private func jobButton(_ job: DeliveryJob, selected: Bool, compact: Bool) -> some View {
         let ink = selected ? NitroTheme.background : Color.white
         return Button {
@@ -77,8 +91,11 @@ struct DispatchBoard: View {
                     .foregroundStyle(selected ? ink : NitroTheme.lime).frame(width: 18)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(job.name).font(.system(size: compact ? 13 : 15, weight: .heavy, design: .rounded))
-                    Text("\(job.service.rawValue.uppercased())  ·  \(job.pay) CR")
+                    Text("\(job.meters) m  ·  \(job.seconds) s")
                         .font(.system(size: 10, weight: .bold, design: .monospaced)).opacity(0.79)
+                    Text("\(job.pay) CR")
+                        .font(.system(size: 11, weight: .black, design: .monospaced))
+                        .foregroundStyle(selected ? ink : NitroTheme.lime)
                 }
                 Spacer(minLength: 0)
                 if let score = session.deliveryRecords[job.id] {
@@ -87,7 +104,7 @@ struct DispatchBoard: View {
                 }
             }.foregroundStyle(ink)
                 .padding(.horizontal, compact ? 8 : 12)
-                .frame(height: compact ? 48 : 57)
+                .frame(maxHeight: .infinity)
                 .background(
                     selected ? NitroTheme.lime : .white.opacity(0.075), in: RoundedRectangle(cornerRadius: 12))
         }
@@ -190,17 +207,35 @@ private struct DeliveryMap: View {
     let job: DeliveryJob
     var body: some View {
         Canvas { context, size in
-            let map = CityMapGeometry(size: size)
+            let points = job.path
+            let x = points.map(\.x)
+            let z = points.map(\.z)
+            let left = x.min() ?? 0
+            let right = x.max() ?? 0
+            let top = z.min() ?? 0
+            let bottom = z.max() ?? 0
+            let scale = min(size.width / (right - left + 180), size.height / (bottom - top + 180))
+            let origin = CGPoint(
+                x: size.width * 0.5 - (left + right) * 0.5 * scale,
+                y: size.height * 0.5 - (top + bottom) * 0.5 * scale)
+            func point(_ x: Double, _ z: Double) -> CGPoint {
+                CGPoint(x: origin.x + x * scale, y: origin.y + z * scale)
+            }
+            var lots = context
+            lots.translateBy(x: origin.x, y: origin.y)
+            lots.scaleBy(x: scale, y: scale)
+            lots.fill(MiniMapView.lots, with: .color(.white.opacity(0.047)))
+            lots.fill(MiniMapView.roofs, with: .color(.white.opacity(0.073)))
             var streets = Path()
             for v in CityMapGeometry.roads {
-                streets.move(to: map.point(v, -515))
-                streets.addLine(to: map.point(v, 515))
-                streets.move(to: map.point(-515, v))
-                streets.addLine(to: map.point(515, v))
+                streets.move(to: point(v, -515))
+                streets.addLine(to: point(v, 515))
+                streets.move(to: point(-515, v))
+                streets.addLine(to: point(515, v))
             }
-            context.stroke(streets, with: .color(.white.opacity(0.17)), lineWidth: max(3, 18 * map.scale))
+            context.stroke(streets, with: .color(.white.opacity(0.17)), lineWidth: max(3, 18 * scale))
             var trace = Path()
-            trace.addLines(job.path.map { map.point($0.x, $0.z) })
+            trace.addLines(points.map { point($0.x, $0.z) })
             context.stroke(
                 trace, with: .color(NitroTheme.lime.opacity(0.2)),
                 style: StrokeStyle(lineWidth: 11, lineCap: .round, lineJoin: .round))
@@ -208,13 +243,14 @@ private struct DeliveryMap: View {
                 trace, with: .color(NitroTheme.lime),
                 style: StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round))
             for (i, stop) in job.stops.enumerated() {
-                let p = map.point(stop.point.x, stop.point.z)
+                let p = point(stop.point.x, stop.point.z)
                 let pin = Path(ellipseIn: CGRect(x: p.x - 9, y: p.y - 9, width: 18, height: 18))
                 context.fill(pin, with: .color(i == 0 ? NitroTheme.lime : NitroTheme.orange))
                 context.stroke(pin, with: .color(.black), lineWidth: 1)
                 let label = i == 0 ? "P" : i == job.stops.count - 1 ? "⚑" : String(i)
                 context.draw(Text(label).font(.system(size: 11, weight: .black)).foregroundColor(.black), at: p)
             }
-        }.accessibilityLabel("Delivery from " + job.stops[0].name + " to " + (job.stops.last?.name ?? ""))
+        }.clipShape(RoundedRectangle(cornerRadius: 10)).padding(9).accessibilityLabel(
+            "Delivery from " + job.stops[0].name + " to " + (job.stops.last?.name ?? ""))
     }
 }

@@ -208,6 +208,15 @@ enum NightLightingShots {
                 mark("paid-ready")
                 stage = 187
             case 187 where seen("paid-seen"):
+                session.openDispatch()
+                session.accept(DeliveryJob.all.last!)
+                session.openDispatch()
+                precondition(session.isPaused && session.delivery?.job.id == "loop")
+                mark("relay-ready")
+                stage = 188
+            case 188 where seen("relay-seen"):
+                session.cancelDelivery()
+                precondition(session.delivery == nil)
                 link.isPaused = false
                 session.goToMenu()
                 session.start(.tour)

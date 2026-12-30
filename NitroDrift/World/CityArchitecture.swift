@@ -237,7 +237,7 @@ final class CityArchitecture {
             if lot == 0 {
                 side = (side + 3) % 4
                 storefront(47.5, 16.7, fin: true)
-                cornerBoard(variation: variation)
+                cornerBoard(variation: variation + (side == 1 ? 3 : 0), roof: roof)
                 side = (side + 1) % 4
             }
             let featureX = x - w * 0.22
@@ -259,7 +259,7 @@ final class CityArchitecture {
 
     // The blank return wall on each corner faces oncoming traffic. Keeping
     // the display on that wall leaves balconies and escape stairs clear.
-    private func cornerBoard(variation: Int) {
+    private func cornerBoard(variation: Int, roof: Float) {
         let panel: Panel
         switch district {
         case .downtown: panel = [.sunset, .apex, .orbit, .apex][variation % 4]
@@ -268,7 +268,9 @@ final class CityArchitecture {
         case .skylineEast: panel = .rail
         case .port: panel = .ocean
         }
-        let y: Float = district == .port || district == .westEnd ? 7.91 : 10.34
+        // Clear the signal crossbars on the main avenues without protruding
+        // above short warehouses at the port.
+        let y = min(roof - 3.38, district == .downtown ? 15.2 : 12.9)
         part(47.5, y, 56.29, 16.1, 6.25, 0.71, steel)
         part(47.5, y, 56.71, 15.6, 5.85, 0.14, panel.accent, .sign, -panel.row)
         for sign: Float in [-1, 1] {

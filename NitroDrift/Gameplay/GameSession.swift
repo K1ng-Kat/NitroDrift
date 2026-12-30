@@ -156,6 +156,7 @@ final class GameSession: ObservableObject {
     }
     var pinName = "Waypoint"
     var hideNoticeAt = 0.0
+    var deliveryNotice = false
     var lastSlide = -10.0
     private var slideCount = 0
     @Published var phase: GamePhase = .menu

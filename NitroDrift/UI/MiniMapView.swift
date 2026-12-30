@@ -95,7 +95,7 @@ struct MiniMapView: View {
 
     // A schematic of the four perimeter rows and four tower footprints per
     // block, built once in metres instead of generating a second 3D city.
-    private static let lots: Path = {
+    static let lots: Path = {
         var path = Path()
         for x in CityMapGeometry.roads.dropLast() {
             for z in CityMapGeometry.roads.dropLast() {
@@ -106,7 +106,7 @@ struct MiniMapView: View {
         return path
     }()
 
-    private static let roofs: Path = {
+    static let roofs: Path = {
         var path = Path()
         for x in CityMapGeometry.roads.dropLast() {
             for z in CityMapGeometry.roads.dropLast() {

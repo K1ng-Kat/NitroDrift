@@ -710,7 +710,8 @@ private struct StreetArt {
             let step = 416 / CGFloat(text.count)
             for (i, letter) in text.enumerated() {
                 let y = 48 + CGFloat(i) * step
-                type(String(letter), i == 0 ? panel.accent : white, 25, y - step * 0.1, 78, step * 1.2)
+                let width: CGFloat = letter == "I" ? 31 : 78
+                type(String(letter), i == 0 ? panel.accent : white, 64 - width / 2, y - step * 0.1, width, step * 1.2)
             }
         }
     }

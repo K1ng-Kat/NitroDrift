@@ -63,9 +63,10 @@ extension GameSession {
             from: StreetPoint(playerX, playerZ), to: target, name: destinationName, heading: playerHeading)
     }
 
-    func notice(_ text: String) {
+    func notice(_ text: String, deliveryUpdate: Bool = false) {
+        deliveryNotice = deliveryUpdate
         toast = text
-        hideNoticeAt = raceElapsed + 2.35
+        hideNoticeAt = raceElapsed + (deliveryUpdate ? 3.6 : 2.35)
     }
 
     func observeStreets(x: Double, z: Double, speed: Double) {
@@ -73,9 +74,10 @@ extension GameSession {
         if toast != nil && raceElapsed >= hideNoticeAt { toast = nil }
         if mode == .driftRush && multiplier != 1 && raceElapsed - lastSlide > 2 { multiplier = 1 }
         guard mode == .freeRide || mode == .tour || mode == .speedTraps else { return }
-        if delivery != nil { checkDelivery(x: x, z: z) }
+        let delivering = delivery != nil
+        if delivering { checkDelivery(x: x, z: z) }
         // Trigger across the whole road at any frame rate, including at high speed.
-        if mode == .freeRide, delivery == nil, let target = pin, hypot(target.x - x, target.z - z) < 16 {
+        if mode == .freeRide, !delivering, let target = pin, hypot(target.x - x, target.z - z) < 16 {
             pin = nil
             route = nil
             notice("Arrived  /  " + pinName)
@@ -89,9 +91,10 @@ extension GameSession {
             UserDefaults.standard.set(Array(discovered), forKey: "visitedCitySites")
             let prize = discovered.count == CitySite.allCases.count ? 1000 : 250
             earn(prize, reputation: 60)
-            if toast != nil && (delivery != nil || hideNoticeAt - raceElapsed > 2.4) {
-                notice((toast ?? "") + "  •  +\(prize) CR discovery")
-                hideNoticeAt = raceElapsed + 4
+            // A landmark and a parcel can share an arch. Acknowledge both
+            // with one banner and one sound, even a few frames apart.
+            if deliveryNotice, let toast {
+                notice(toast + "  •  +\(prize) CR discovery", deliveryUpdate: true)
                 return
             }
             notice("\(site.name)   +\(prize) CR")

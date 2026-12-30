@@ -7,9 +7,26 @@ final class TireSpray {
     private var emitters: [SCNParticleSystem] = []
     private var nodes: [SCNNode] = []
 
+    // SceneKit otherwise renders a solid square for each droplet. Reuse a
+    // soft RGBA sprite across both tires, including during wheel changes.
+    private static let mist: UIImage = {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32), format: format).image { context in
+            let center = CGPoint(x: 16, y: 16)
+            let colors = [UIColor.white.cgColor, UIColor.white.withAlphaComponent(0.44).cgColor,
+                          UIColor.white.withAlphaComponent(0).cgColor]
+            guard let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(),
+                                            colors: colors as CFArray, locations: [0, 0.38, 1]) else { return }
+            context.cgContext.drawRadialGradient(gradient, startCenter: center, startRadius: 0,
+                                                 endCenter: center, endRadius: 16, options: [])
+        }
+    }()
+
     init() {
         for side: Float in [-1, 1] {
             let emitter = SCNParticleSystem()
+            emitter.particleImage = Self.mist
             emitter.birthRate = 0
             emitter.particleLifeSpan = 0.39
             emitter.particleLifeSpanVariation = 0.12

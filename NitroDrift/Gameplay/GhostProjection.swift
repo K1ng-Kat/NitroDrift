@@ -62,8 +62,11 @@ final class GhostProjection {
         let projection = SCNMaterial()
         projection.lightingModel = .constant
         projection.writesToDepthBuffer = false
-        projection.transparency = 0.34
-        projection.blendMode = .add
+        // Avoid accumulating light through overlapping windows, wheels and
+        // panels. The old additive pass blew out the ghost under neon.
+        projection.transparencyMode = .singleLayer
+        projection.transparency = 0.68
+        projection.blendMode = .alpha
         projection.shaderModifiers = [.surface: """
         #pragma body
         float ndFacing = abs(dot(normalize(_surface.normal), normalize(_surface.position.xyz)));
@@ -71,8 +74,8 @@ final class GhostProjection {
         float ndHeight = (scn_frame.inverseViewTransform * float4(_surface.position.xyz, 1.0)).y;
         float ndBars = 0.5 + 0.5 * cos(ndHeight * 54.0);
         float ndBand = mix(ndBars * ndBars, 0.375, smoothstep(0.02, 0.08, fwidth(ndHeight)));
-        _surface.diffuse.rgb = float3(0.005, 0.72, 1.0) * (0.36 + 1.6 * ndBand)
-                             + float3(0.24, 2.65, 3.1) * ndRim;
+        _surface.diffuse.rgb = float3(0.003, 0.42, 0.76) * (0.21 + 1.05 * ndBand)
+                             + float3(0.13, 1.06, 1.3) * ndRim;
         """]
         let ghost = SCNNode()
         ghost.name = "personal-best-ghost"
