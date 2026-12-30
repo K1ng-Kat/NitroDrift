@@ -47,8 +47,9 @@ struct MiniMapView: View {
                                style: StrokeStyle(lineWidth: expanded ? 4 : 2.6,lineCap: .round,lineJoin:.round))
             }
             let rival = session.mode == .online ? OnlineRacing.shared.remoteState.map { map.point($0.x, $0.z) } : nil
-            if expanded && !exploring {
-                let markers = [Optional(car), goal, rival].compactMap { $0 }
+            if expanded {
+                var markers = [Optional(car), goal, rival].compactMap { $0 }
+                if exploring { markers += CitySite.allCases.map { map.point($0.x, $0.z) } }
                 drawDistricts(in: &context, map: map, avoiding: markers)
             }
 
@@ -129,14 +130,15 @@ struct MiniMapView: View {
     private func drawDistricts(in context: inout GraphicsContext, map: CityMapGeometry, avoiding markers: [CGPoint]) {
         let current = CityDistrict.at(x: session.playerX, z: session.playerZ)
         let fontSize = min(15, max(8, map.scale * 30))
+        let offset = session.mode == .freeRide ? 115.0 : 0
         for district in CityDistrict.allCases {
             let location: (Double, Double)
             switch district {
-            case .midtown: location = (0, -225)
+            case .midtown: location = (0, -225 - offset)
             case .downtown: location = (0, 225)
             case .westEnd: location = (-300, -75)
-            case .skylineEast: location = (300, -225)
-            case .port: location = (300, 225)
+            case .skylineEast: location = (300, -225 - offset)
+            case .port: location = (300, 225 + offset)
             }
             let selected = district == current
             let label = context.resolve(Text(district.rawValue)

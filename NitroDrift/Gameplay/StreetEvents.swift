@@ -33,9 +33,9 @@ extension GameSession {
     var destination: StreetPoint? {
         if let site = currentSite { return StreetPoint(site) }
         if mode == .freeRide { return pin }
-        if (mode == .circuit || mode == .online), StreetSystems.checkpoints.indices.contains(raceCheckpoint) {
+        if mode == .circuit || mode == .online, StreetSystems.checkpoints.indices.contains(raceCheckpoint) {
             let p = StreetSystems.checkpoints[raceCheckpoint]
-            return StreetPoint(p.0,p.1)
+            return StreetPoint(p.0, p.1)
         }
         return nil
     }
@@ -59,7 +59,8 @@ extension GameSession {
             if route != nil { route = nil }
             return
         }
-        route = StreetRoute(from: StreetPoint(playerX, playerZ), to: target, name: destinationName, heading: playerHeading)
+        route = StreetRoute(
+            from: StreetPoint(playerX, playerZ), to: target, name: destinationName, heading: playerHeading)
     }
 
     func notice(_ text: String) {
@@ -73,7 +74,7 @@ extension GameSession {
         if mode == .driftRush && multiplier != 1 && raceElapsed - lastSlide > 2 { multiplier = 1 }
         guard mode == .freeRide || mode == .tour || mode == .speedTraps else { return }
         // Trigger across the whole road at any frame rate, including at high speed.
-        if mode == .freeRide, let target = pin, hypot(target.x-x, target.z-z) < 16 {
+        if mode == .freeRide, let target = pin, hypot(target.x - x, target.z - z) < 16 {
             pin = nil
             route = nil
             notice("Arrived  /  " + pinName)
@@ -82,7 +83,8 @@ extension GameSession {
         if mode == .freeRide && discovered.count == CitySite.allCases.count { return }
         guard let site = CitySite.allCases.first(where: { abs(z - $0.z) < 11 && abs(x - $0.x) < 13 }) else { return }
         if mode == .freeRide {
-            guard discovered.insert(site.id).inserted else { return }
+            guard !discovered.contains(site.id) else { return }
+            discovered.insert(site.id)
             UserDefaults.standard.set(Array(discovered), forKey: "visitedCitySites")
             let prize = discovered.count == CitySite.allCases.count ? 1000 : 250
             earn(prize, reputation: 60)
@@ -95,8 +97,9 @@ extension GameSession {
             }
             sitesPassed += 1
             if sitesPassed == mode.course.count {
-                completeEvent(won: true, distance: sitesPassed, title: mode == .tour ? "TOUR COMPLETE" : "TRAPS CLEARED",
-                              reward: mode.eventDetails.reward)
+                completeEvent(
+                    won: true, distance: sitesPassed, title: mode == .tour ? "TOUR COMPLETE" : "TRAPS CLEARED",
+                    reward: mode.eventDetails.reward)
                 return
             }
             refreshRoute()

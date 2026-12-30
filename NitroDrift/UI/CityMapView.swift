@@ -24,19 +24,34 @@ struct CityMapView: View {
             HStack(spacing: 0) {
                 information(width: rail - pad * 2)
                     .frame(width: rail - pad * 2, alignment: .leading).padding(.horizontal, pad)
-                MiniMapView(session:session,expanded:true)
-                    .frame(width:side,height:side)
-                    .background(RadialGradient(colors:[NitroTheme.cyan.opacity(0.14),.clear],center:.center,startRadius:0,endRadius:side*0.73))
+                MiniMapView(session: session, expanded: true)
+                    .frame(width: side, height: side)
+                    .background(
+                        RadialGradient(
+                            colors: [NitroTheme.cyan.opacity(0.14), .clear], center: .center, startRadius: 0,
+                            endRadius: side * 0.73)
+                    )
                     .contentShape(Rectangle())
                     .onTapGesture { location in
-                        guard free && placing else { session.setMapOpen(false); return }
+                        guard free else {
+                            session.setMapOpen(false)
+                            return
+                        }
                         let scale = (side - 28) / (2 * CityMapGeometry.extent)
-                        session.navigate(to: StreetPoint((location.x-side/2)/scale, (location.y-side/2)/scale))
+                        let x = (location.x - side / 2) / scale
+                        let z = (location.y - side / 2) / scale
+                        if let site = CitySite.allCases.first(where: { hypot(x - $0.x, z - $0.z) * scale < 18 }) {
+                            session.navigate(to: StreetPoint(site), name: site.name)
+                        } else if placing {
+                            session.navigate(to: StreetPoint(x, z))
+                        } else {
+                            session.setMapOpen(false)
+                        }
                         placing = false
                     }
                     .accessibilityLabel("City map, \(district), heading \(bearing) degrees")
-                destinations(height:geo.size.height)
-                    .frame(width:rail - pad * 2).padding(.horizontal,pad)
+                destinations(height: geo.size.height)
+                    .frame(width: rail - pad * 2).padding(.horizontal, pad)
             }
             .background(NitroTheme.background.opacity(0.94).ignoresSafeArea())
             .accessibilityAction(.escape) { session.setMapOpen(false) }
@@ -45,79 +60,94 @@ struct CityMapView: View {
     }
 
     private func information(width: CGFloat) -> some View {
-        VStack(alignment:.leading, spacing: 7) {
-            Text("CITY MAP").font(.system(size:width < 145 ? 22 : 28,weight:.black)).italic().fontWidth(.condensed)
+        VStack(alignment: .leading, spacing: 7) {
+            Text("CITY MAP").font(.system(size: width < 145 ? 22 : 28, weight: .black)).italic().fontWidth(.condensed)
             Text(session.mode.rawValue.uppercased()).foregroundStyle(NitroTheme.cyan).tracking(1.3)
             Spacer(minLength: 7)
             if let route = session.route {
-                Text(route.name).font(.system(size:16,weight:.bold,design:.rounded)).foregroundStyle(NitroTheme.orange)
-                Label("\(route.meters) m",systemImage:"point.topleft.down.to.point.bottomright.curvepath.fill")
+                Text(route.name).font(.system(size: 16, weight: .bold, design: .rounded)).foregroundStyle(
+                    NitroTheme.orange)
+                Label("\(route.meters) m", systemImage: "point.topleft.down.to.point.bottomright.curvepath.fill")
                 if free {
-                    Button { session.navigate(to:nil); placing = false } label: {
-                        Label("Clear route",systemImage:"xmark").frame(height:33)
+                    Button {
+                        session.navigate(to: nil)
+                        placing = false
+                    } label: {
+                        Label("Clear route", systemImage: "xmark").frame(height: 33)
                     }.foregroundStyle(.white.opacity(0.8))
                 }
             }
             if free {
-                Button { placing.toggle() } label: {
-                    Label(placing ? "Tap a road" : "Drop pin", systemImage:"mappin.and.ellipse")
-                        .font(.system(size:13,weight:.bold,design:.rounded))
-                        .frame(maxWidth:.infinity,minHeight:41)
+                Button {
+                    placing.toggle()
+                } label: {
+                    Label(placing ? "Tap a road" : "Drop pin", systemImage: "mappin.and.ellipse")
+                        .font(.system(size: 13, weight: .bold, design: .rounded))
+                        .frame(maxWidth: .infinity, minHeight: 41)
                         .foregroundStyle(placing ? NitroTheme.background : NitroTheme.cyan)
-                        .background(placing ? NitroTheme.cyan : NitroTheme.cyan.opacity(0.15),in:RoundedRectangle(cornerRadius:11))
+                        .background(
+                            placing ? NitroTheme.cyan : NitroTheme.cyan.opacity(0.15),
+                            in: RoundedRectangle(cornerRadius: 11))
                 }
             } else if session.mode == .online {
-                Label("Rival",systemImage:"circle.fill").foregroundStyle(.red)
+                Label("Rival", systemImage: "circle.fill").foregroundStyle(.red)
             }
             Spacer(minLength: 6)
-            Label("YOU",systemImage:"location.north.fill").foregroundStyle(NitroTheme.cyan)
-            Text(district).font(.system(size:19,weight:.bold,design:.rounded))
-            Text(direction + String(format:"  %03d°",bearing)).foregroundStyle(.white.opacity(0.75))
+            Label("YOU", systemImage: "location.north.fill").foregroundStyle(NitroTheme.cyan)
+            Text(district).font(.system(size: 19, weight: .bold, design: .rounded))
+            Text(direction + String(format: "  %03d°", bearing)).foregroundStyle(.white.opacity(0.75))
         }.lineLimit(1).minimumScaleFactor(0.65)
-            .font(.system(size:12,weight:.bold,design:.monospaced)).padding(.vertical,15)
+            .font(.system(size: 12, weight: .bold, design: .monospaced)).padding(.vertical, 15)
     }
 
     private func destinations(height: CGFloat) -> some View {
-        VStack(alignment:.trailing, spacing:5) {
+        VStack(alignment: .trailing, spacing: 5) {
             HStack {
                 Spacer()
-                Label("N",systemImage:"location.north.fill").font(.caption.bold())
-                Button { session.setMapOpen(false) } label: {
-                    Image(systemName:"xmark").font(.headline.bold()).frame(width:44,height:44)
-                        .background(.white.opacity(0.12),in:Circle())
+                Label("N", systemImage: "location.north.fill").font(.caption.bold())
+                Button {
+                    session.setMapOpen(false)
+                } label: {
+                    Image(systemName: "xmark").font(.headline.bold()).frame(width: 44, height: 44)
+                        .background(.white.opacity(0.12), in: Circle())
                 }.accessibilityLabel("Close map")
             }
             Spacer(minLength: 1)
             if free {
                 Text("EXPLORE  \(session.discovered.count)/5")
-                    .font(.system(size:11,weight:.black,design:.monospaced))
-                    .foregroundStyle(NitroTheme.cyan).frame(maxWidth:.infinity,alignment:.leading)
+                    .font(.system(size: 11, weight: .black, design: .monospaced))
+                    .foregroundStyle(NitroTheme.cyan).frame(maxWidth: .infinity, alignment: .leading)
                 ForEach(CitySite.allCases) { site in
                     let selected = session.pin == StreetPoint(site)
                     Button {
-                        session.navigate(to:StreetPoint(site),name:site.name)
+                        session.navigate(to: StreetPoint(site), name: site.name)
                         placing = false
                     } label: {
-                        HStack(spacing:7) {
-                            Image(systemName: session.discovered.contains(site.id) ? "checkmark.circle.fill" : "\(site.id+1).circle.fill")
-                                .foregroundStyle(selected ? NitroTheme.background : NitroTheme.cyan)
+                        HStack(spacing: 7) {
+                            Image(
+                                systemName: session.discovered.contains(site.id)
+                                    ? "checkmark.circle.fill" : "\(site.id+1).circle.fill"
+                            )
+                            .foregroundStyle(selected ? NitroTheme.background : NitroTheme.cyan)
                             Text(site.name).fontWeight(.bold)
-                            Spacer(minLength:0)
+                            Spacer(minLength: 0)
                         }
-                        .lineLimit(1).minimumScaleFactor(0.75).font(.system(size:14,design:.rounded))
-                        .padding(.horizontal,8).frame(height:min(44,max(29,(height-133)/5)))
+                        .lineLimit(1).minimumScaleFactor(0.75).font(.system(size: 14, design: .rounded))
+                        .padding(.horizontal, 8).frame(height: min(44, max(29, (height - 133) / 5)))
                         .foregroundStyle(selected ? NitroTheme.background : .white)
-                        .background(selected ? NitroTheme.orange : .white.opacity(0.08),in:RoundedRectangle(cornerRadius:9))
+                        .background(
+                            selected ? NitroTheme.orange : .white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9)
+                        )
                     }
                 }
                 Text("First visit +250 CR\nAll five +1,000 CR")
-                    .font(.system(size:11,weight:.semibold, design:.rounded))
+                    .font(.system(size: 11, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white.opacity(0.72))
-                    .frame(maxWidth:.infinity,alignment:.leading).padding(.top,3)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 3)
             } else {
                 Text("Tap map to return").font(.caption)
             }
-            Spacer(minLength:0)
-        }.padding(.vertical,9)
+            Spacer(minLength: 0)
+        }.padding(.vertical, 9)
     }
 }

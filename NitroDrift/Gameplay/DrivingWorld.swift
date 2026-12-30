@@ -656,12 +656,14 @@ final class DrivingWorld {
         for road in [-300.0, -150, 0, 150, 300] {
             for segment in [-375.0, -225, -75, 75, 225, 375] {
                 if random(3) == 0 { continue }
+                // Keep the same random sequence but leave both pillars of each arch clear.
+                let radius = Float(2.1 + Double(random(6)) * 0.15)
+                if CitySite.allCases.contains(where: { $0.x == road && $0.z == segment }) { continue }
                 let trunk = SCNNode(geometry: SCNCylinder(radius: 0.22, height: 5.1))
                 trunk.geometry?.firstMaterial = trunks
                 trunk.position = SCNVector3(Float(road + 15.6), 2.6, Float(segment))
                 scene.rootNode.addChildNode(trunk)
                 let canopy = crown.clone()
-                let radius = Float(2.1 + Double(random(6)) * 0.15)
                 canopy.scale = SCNVector3(radius, radius, radius)
                 canopy.eulerAngles.y = Float(segment + road)
                 canopy.position = SCNVector3(Float(road + 15.6), 6.5, Float(segment))

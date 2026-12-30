@@ -100,20 +100,26 @@ final class VehicleCustoms {
     private static let poolMask: UIImage = {
         let width = 160, height = 240
         var pixels = [UInt8]()
-        pixels.reserveCapacity(width * height)
+        // SceneKit may request sRGB when uploading a UIImage. Single-channel
+        // sRGB textures aren't available on all Metal devices.
+        pixels.reserveCapacity(width * height * 4)
         for row in 0..<height {
             for column in 0..<width {
                 let dx = abs((Double(column) + 0.5) / 40 - 2) - 0.56
                 let dz = abs((Double(row) + 0.5) / 40 - 3) - 1.71
                 let edge = hypot(max(0, dx), max(0, dz)) + min(max(dx, dz), 0) - 0.31
                 let glow = 0.68 * exp(-edge * edge * 17) + 0.32 * exp(-edge * edge * 4.5)
-                pixels.append(UInt8(min(255, 255 * pow(glow, 0.55))))
+                let shade = UInt8(min(255, 255 * pow(glow, 0.55)))
+                pixels.append(shade)
+                pixels.append(shade)
+                pixels.append(shade)
+                pixels.append(255)
             }
         }
         let data = CGDataProvider(data: Data(pixels) as CFData)!
-        let mask = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 8,
-                           bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
-                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+        let mask = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                           bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                           bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                            provider: data, decode: nil, shouldInterpolate: true, intent: .defaultIntent)!
         return UIImage(cgImage: mask)
     }()
