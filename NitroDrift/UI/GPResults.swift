@@ -6,22 +6,36 @@ struct GPStartLights: View {
 
     var body: some View {
         let color = number == -1 ? NitroTheme.lime : Color(red: 1, green: 0.19, blue: 0.25)
-        HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                ForEach(1...3, id: \.self) { i in
-                    let on = i <= 4 - number
-                    Circle().fill(on ? color : .white.opacity(0.15))
-                        .frame(width: 16, height: 16)
-                        .overlay { Circle().strokeBorder(.white.opacity(0.3)) }
-                        .shadow(color: on ? color.opacity(0.85) : .clear, radius: 6)
+        VStack(spacing: 5) {
+            HStack(spacing: 10) {
+                HStack(spacing: 6) {
+                    ForEach(1...3, id: \.self) { i in
+                        let on = i <= 4 - number
+                        Circle().fill(on ? color : .white.opacity(0.15))
+                            .frame(width: 16, height: 16)
+                            .overlay { Circle().strokeBorder(.white.opacity(0.3)) }
+                            .shadow(color: on ? color.opacity(0.85) : .clear, radius: 6)
+                    }
                 }
+                Text(number == -1 ? "GO!" : name.uppercased())
+                    .foregroundStyle(number == -1 ? NitroTheme.lime : .white)
+                    .font(.system(size: 17, weight: .black)).italic().fontWidth(.condensed)
+            }.padding(.horizontal, 15).frame(height: 39)
+                .background(.black.opacity(0.84), in: Capsule())
+                .overlay { Capsule().strokeBorder(color.opacity(0.6)) }
+            if number > 0 {
+                HStack(spacing: 12) {
+                    ForEach(1...3, id: \.self) { i in
+                        HStack(spacing: 4) {
+                            Circle().fill(GPGrid.color(i)).frame(width: 7, height: 7)
+                            Text(GPGrid.names[i]).font(.system(size: 11, weight: .heavy, design: .rounded))
+                        }
+                    }
+                }
+                .padding(.horizontal, 10).frame(height: 22)
+                .background(.black.opacity(0.78), in: Capsule())
             }
-            Text(number == -1 ? "GO!" : name.uppercased())
-                .foregroundStyle(number == -1 ? NitroTheme.lime : .white)
-                .font(.system(size: 17, weight: .black)).italic().fontWidth(.condensed)
-        }.padding(.horizontal, 15).frame(height: 39)
-            .background(.black.opacity(0.84), in: Capsule())
-            .overlay { Capsule().strokeBorder(color.opacity(0.6)) }
+        }
             .accessibilityLabel(number == -1 ? "Go" : "\(number) seconds")
     }
 }

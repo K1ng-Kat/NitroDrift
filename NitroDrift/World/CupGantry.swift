@@ -198,27 +198,34 @@ final class CupGantry {
     }
 
     private static func finishLine() -> SCNNode {
-        let format = UIGraphicsImageRendererFormat()
-        format.opaque = true
-        format.scale = 1
-        let tile = UIGraphicsImageRenderer(size: CGSize(width: 32, height: 32), format: format).image { canvas in
-            UIColor(white: 0.09, alpha: 1).setFill()
-            canvas.fill(CGRect(x: 0, y: 0, width: 32, height: 32))
-            UIColor(white: 0.91, alpha: 1).setFill()
-            canvas.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
-            canvas.fill(CGRect(x: 16, y: 16, width: 16, height: 16))
+        // A single indexed strip with two finishes. A black/white UIImage
+        // may become an unsupported single-channel sRGB texture on Metal.
+        var vertices = [SCNVector3]()
+        var coords = [CGPoint]()
+        var indices = [[UInt16](), [UInt16]()]
+        for row in 0...2 {
+            for col in 0...28 {
+                vertices.append(SCNVector3(Float(col - 14) * 0.85, Float(row - 1) * 0.85, 0))
+                coords.append(CGPoint(x: CGFloat(col) / 28, y: CGFloat(row) / 2))
+                if row == 2 || col == 28 { continue }
+                let a = UInt16(row * 29 + col)
+                indices[(row + col) % 2].append(contentsOf: [a, a + 1, a + 29, a + 29, a + 1, a + 30])
+            }
         }
-        let paint = SCNMaterial()
-        for channel in [paint.diffuse, paint.emission] {
-            channel.contents = tile
-            channel.wrapS = .repeat
-            channel.contentsTransform = SCNMatrix4MakeScale(14, 1, 1)
-            channel.mipFilter = .linear
+        let normals = Array(repeating: SCNVector3(0, 0, 1), count: vertices.count)
+        let stripe = SCNGeometry(sources: [SCNGeometrySource(vertices: vertices),
+                                            SCNGeometrySource(normals: normals),
+                                            SCNGeometrySource(textureCoordinates: coords)],
+                                 elements: indices.map { SCNGeometryElement(indices: $0, primitiveType: .triangles) })
+        stripe.materials = [UIColor(red: 0.05, green: 0.08, blue: 0.12, alpha: 1),
+                            UIColor(red: 0.88, green: 0.94, blue: 1, alpha: 1)].map { color in
+            let paint = SCNMaterial()
+            paint.diffuse.contents = color
+            paint.emission.contents = color
+            paint.emission.intensity = 0.31
+            SurfaceDetail.apply(to: paint, scale: 28, relief: 0.075, roughness: 0.6)
+            return paint
         }
-        paint.emission.intensity = 0.31
-        SurfaceDetail.apply(to: paint, scale: 28, relief: 0.075, roughness: 0.6)
-        let stripe = SCNPlane(width: 23.8, height: 1.7)
-        stripe.firstMaterial = paint
         let node = SCNNode(geometry: stripe)
         node.position.y = 0.092
         node.eulerAngles.x = -.pi / 2

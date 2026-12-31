@@ -202,16 +202,16 @@ struct DrivingHUD: View {
                         }.font(.system(size: compact ? 9 : 11, weight: .black, design: .monospaced))
                     }
                 } else {
-                Text(session.district + (session.showFPS ? " · \(session.frameRate) FPS" : (session.weather == .rain ? " · RAIN" : "")))
-                    .font(.system(size: compact ? 9 : 12, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(NitroTheme.cyan)
-                HStack(spacing: 8) {
-                    Text("\(session.cash) CR")
-                    Text("·")
-                    Text("\(session.driftScore) DRIFT")
-                }
-                .font(.system(size: compact ? 9 : 11, weight: .semibold, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.82))
+                    Text(session.district + (session.showFPS ? " · \(session.frameRate) FPS" : (session.weather == .rain ? " · RAIN" : "")))
+                        .font(.system(size: compact ? 9 : 12, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(NitroTheme.cyan)
+                    HStack(spacing: 8) {
+                        Text("\(session.cash) CR")
+                        Text("·")
+                        Text("\(session.driftScore) DRIFT")
+                    }
+                    .font(.system(size: compact ? 9 : 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white.opacity(0.82))
                 }
             }
             .lineLimit(1)

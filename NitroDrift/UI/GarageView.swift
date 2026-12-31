@@ -434,12 +434,10 @@ struct GarageView: View {
                 VStack(spacing: 4) {
                     WrapSwatch(paint: entry.paint, pattern: entry.look.wrap, accent: entry.look.accent)
                         .frame(height: 15)
-                    HStack(spacing: 4) {
-                        Text("0\(slot + 1)")
-                        Image(systemName: "ellipsis")
-                    }
-                    .font(.system(size: 10, weight: .heavy, design: .monospaced))
-                    .foregroundStyle(equipped ? NitroTheme.cyan : .white)
+                    Text("\(slot + 1) · \(entry.look.wrap.title)")
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .font(.system(size: 11, weight: .heavy, design: .rounded))
+                        .foregroundStyle(equipped ? NitroTheme.cyan : .white)
                 }
                 .padding(5)
                 .frame(maxWidth: .infinity, minHeight: 44)

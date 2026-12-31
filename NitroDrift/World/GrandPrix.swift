@@ -34,9 +34,9 @@ enum GPCup: Int, CaseIterable, Codable {
         [
             GPStage("After Hours", "ND1-D1A1A5F5F3G3G6"),
             GPStage("Skyline East", "ND3-D2F2F5D5D4"),
-            GPStage("Lantern Mile", "ND2-D3B3B1A1A5C5C4D4"),
+            GPStage("Lantern Loop", "ND2-D3B3B1A1A5C5C4D4"),
             GPStage("Outer Limits", "ND1-D1G1G7A7A2C2C4D4"),
-            GPStage("Victory Lane", "ND2-D1F1F5C5C4D4")
+            GPStage("Victory Lane", "ND2-D1F1F5B5B4D4")
         ]
     ]
 }
@@ -115,6 +115,7 @@ struct GPBook {
         self.store = store
         let data = store.data(forKey: Self.key) ?? Data()
         records = (try? JSONDecoder().decode(Records.self, from: data)) ?? Records()
+        records.medals = records.medals.filter { (1...4).contains($0.value) }
         for cup in GPCup.allCases {
             for tier in GPClass.allCases {
                 let key = GPEntry(cup: cup, tier: tier).key
