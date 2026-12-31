@@ -68,7 +68,17 @@ extension GameSession {
         } else {
             courseRace = run
             refreshRoute()
-            notice(message)
+            if let gp = cupRace {
+                let index = run.splits.count - 1
+                let leader = gp.drivers.indices.min { gp.drivers[$0].split(index) < gp.drivers[$1].split(index) }!
+                let gap = raceElapsed - gp.drivers[leader].split(index)
+                let text = String(format: "%+.2f s", gap)
+                let checkpoint = index % run.course.gates.count + 1
+                let name = checkpoint == run.course.gates.count ? "Lap \(run.lap - 1)" : "Gate \(checkpoint)"
+                notice("\(name)  •  \(text) vs \(GPGrid.names[leader + 1])")
+            } else {
+                notice(message)
+            }
             feedback(.light)
             if soundEnabled { AudioDirector.shared.play(.checkpoint) }
         }

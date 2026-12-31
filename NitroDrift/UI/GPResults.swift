@@ -55,7 +55,7 @@ struct GPStandings: View {
                 Spacer()
                 Text("RACE TIME").frame(width: tight ? 66 : 86, alignment: .trailing)
                 if board != nil {
-                    Text("RACE").frame(width: 40, alignment: .trailing)
+                    Text("GAIN").frame(width: 40, alignment: .trailing)
                     Text("PTS").frame(width: 38, alignment: .trailing)
                 }
             }.font(.system(size: 11, weight: .heavy, design: .monospaced))
@@ -108,7 +108,7 @@ struct GPFinishView: View {
                 HStack {
                     Label(race.entry?.cup.title.uppercased() ?? "ROUTE LAB", systemImage: "flag.checkered")
                         .foregroundStyle(tint)
-                    Text(" / " + race.label)
+                    Text(" / " + (race.entry == nil ? race.tier.title.uppercased() : race.label))
                     Spacer(minLength: 0)
                     Text(race.title.uppercased()).italic()
                 }.font(.system(size: tight ? 15 : 19, weight: .black)).fontWidth(.condensed)

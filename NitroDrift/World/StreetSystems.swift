@@ -18,6 +18,7 @@ final class StreetSystems {
         let isPolice: Bool
         var routeIndex: Int = 0
         var pass = ClosePass()
+        var visible = true
     }
 
     static let checkpoints: [(Double, Double)] = [
@@ -77,7 +78,11 @@ final class StreetSystems {
         tickTime = 0
         cleanPass = false
         for i in traffic.indices {
+            traffic[i].visible = mode != .cup
             traffic[i].node.isHidden = mode == .cup
+            if mode != .cup {
+                traffic[i].node.position = SCNVector3(Float(traffic[i].x), 0, Float(traffic[i].z))
+            }
             traffic[i].pass = ClosePass()
         }
         if let rival { rival.node.removeFromParentNode() }
@@ -115,6 +120,11 @@ final class StreetSystems {
         tickTime += dt
         signalTime += dt
         citySignals.update(time: signalTime, delta: dt)
+        if tickTime > 0.2 {
+            tickTime = 0
+            let district = CityDistrict.at(x: x, z: z).rawValue
+            if session.district != district { session.district = district }
+        }
         if session.mode == .cup { return 0 }
         coolDown = max(0, coolDown - dt)
 
@@ -139,19 +149,25 @@ final class StreetSystems {
             traffic[i].z += (car.horizontal ? 0 : -traffic[i].speed * dt)
             if traffic[i].x > 365 { traffic[i].x = -365 }
             if traffic[i].z < -365 { traffic[i].z = 365 }
-            traffic[i].node.position = SCNVector3(Float(traffic[i].x), 0, Float(traffic[i].z))
+            // Continue to simulate every car for deterministic signals,
+            // collisions and close passes. A hidden root skips the whole
+            // imported subtree on every SceneKit and reflection pass.
+            let dx = traffic[i].x - x, dz = traffic[i].z - z
+            let radius = car.visible ? 202.0 : 190.0
+            let visible = dx * dx + dz * dz < radius * radius
+            if visible != car.visible {
+                traffic[i].visible = visible
+                car.node.isHidden = !visible
+            }
+            if visible && (!car.visible || car.x != traffic[i].x || car.z != traffic[i].z) {
+                car.node.position = SCNVector3(Float(traffic[i].x), 0, Float(traffic[i].z))
+            }
         }
 
         if session.mode == .circuit || session.mode == .online {
             updateCircuit(dt: dt, x: x, z: z, session: session)
         } else if session.mode == .pursuit {
             updatePolice(dt: dt, x: x, z: z, session: session)
-        }
-
-        if tickTime > 0.2 {
-            tickTime = 0
-            let district = CityDistrict.at(x: x, z: z).rawValue
-            if session.district != district { session.district = district }
         }
 
         // Check the arrays in place instead of concatenating all vehicles
@@ -336,7 +352,10 @@ final class StreetSystems {
             if gridActive {
                 gridActive = false
                 for car in gridCars { car.isHidden = true }
-                for car in traffic { car.node.isHidden = false }
+                for i in traffic.indices {
+                    traffic[i].visible = true
+                    traffic[i].node.isHidden = false
+                }
             }
             return
         }
@@ -381,7 +400,7 @@ final class StreetSystems {
             for car in gridCars { add(car) }
             return
         }
-        for car in traffic { add(car.node) }
+        for car in traffic where car.visible { add(car.node) }
         if let rival { add(rival.node) }
         for car in police { add(car.node) }
     }

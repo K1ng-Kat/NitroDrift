@@ -80,13 +80,6 @@ struct MiniMapView: View {
                     context.draw(label,at:p)
                 }
             }
-            if let race = session.cupRace {
-                for (i, driver) in race.drivers.enumerated() where !driver.finished {
-                    let dot = circle(map.point(driver.x, driver.z), expanded ? 5 : 3)
-                    context.fill(dot, with: .color(GPGrid.color(i + 1)))
-                    context.stroke(dot, with: .color(.black), lineWidth: 1)
-                }
-            }
             if let rival {
                 let pin = circle(rival, expanded ? 5 : 3)
                 context.fill(pin, with: .color(.red))
@@ -97,6 +90,26 @@ struct MiniMapView: View {
                 let ring = circle(car, radius * 1.45)
                 context.fill(ring, with: .color(.black.opacity(0.78)))
                 context.stroke(ring, with: .color(NitroTheme.cyan.opacity(0.95)), lineWidth: 1.5)
+            }
+            if let race = session.cupRace {
+                let dotSize: Double = expanded ? 4.8 : 3
+                let clearance = (expanded ? radius * 1.45 : radius) + dotSize + 2
+                var occupied = [CGPoint]()
+                for (i, driver) in race.drivers.enumerated() where !driver.finished {
+                    let actual = map.point(driver.x, driver.z)
+                    let location = CityMapGeometry.rivalPin(actual, car: car, clearance: clearance,
+                                                           dot: dotSize, size: size, occupied: occupied)
+                    occupied.append(location)
+                    let color = GPGrid.color(i + 1)
+                    if expanded && actual != location {
+                        var line = Path()
+                        line.addLines([actual, location])
+                        context.stroke(line, with: .color(color.opacity(0.8)), lineWidth: 1.1)
+                    }
+                    let dot = circle(location, dotSize)
+                    context.fill(dot, with: .color(color))
+                    context.stroke(dot, with: .color(.black), lineWidth: 1)
+                }
             }
             var arrow = Path()
             arrow.addLines(map.arrow(at: car, heading: session.playerHeading, radius: radius))

@@ -285,6 +285,10 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
             }
             return
         }
+        // All city solids use outward-facing triangles. The reflection
+        // camera also restores handedness, so only draw the outer faces.
+        encoder.setFrontFacing(.counterClockwise)
+        encoder.setCullMode(.back)
         encoder.setVertexBuffer(city.vertices, offset: 0, index: 0)
         encoder.setVertexBuffer(city.instances, offset: 0, index: 1)
         let signs = city.signs
@@ -315,13 +319,16 @@ final class InstancedMesh: NSObject, SCNNodeRendererDelegate {
         let frustum = Frustum(mvp)
         let cameraXZ = SIMD2(eye.x, eye.z)
         let range: Float = current.lighting.w > 0 ? 235 : 315
+        // Thin trim under a pixel in the half-size reflection has no
+        // stable coverage. Keep building shells and lights at full range.
+        let detailRange: Float = eye.y < 0 ? 72 : 120
         let indexStride = MemoryLayout<UInt16>.stride
         for section in city.sections {
             let delta = simd_abs(cameraXZ - SIMD2(section.center.x, section.center.z))
             let closest = simd_max(delta - SIMD2(section.extent.x, section.extent.z), .zero)
             let distance = simd_length_squared(closest)
             guard distance < range * range, frustum.intersects(section) else { continue }
-            var count = section.count + (distance < 120 * 120 ? section.details : 0)
+            var count = section.count + (distance < detailRange * detailRange ? section.details : 0)
             if let span = section.underpass, distance < 17 * 17, abs(eye.z - span.centerZ) < 23,
                abs(eye.y) > 6.5 && abs(eye.y) < 21 {
                 // Keep the chase car visible in the overhead camera when

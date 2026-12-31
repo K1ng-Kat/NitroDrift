@@ -155,8 +155,10 @@ struct CityMapView: View {
                 VStack(alignment: .leading, spacing: 9) {
                     if let gp = session.cupRace {
                         Text(gp.title).foregroundStyle(NitroTheme.gold)
-                        ForEach(gp.order, id: \.self) { id in
+                        ForEach(gp.order.indices, id: \.self) { place in
+                            let id = gp.order[place]
                             HStack(spacing: 6) {
+                                Text("\(place + 1)").foregroundStyle(.white.opacity(0.7))
                                 Circle().fill(GPGrid.color(id)).frame(width: 9, height: 9)
                                 Text(GPGrid.names[id])
                                 Spacer(minLength: 0)

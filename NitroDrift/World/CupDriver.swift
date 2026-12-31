@@ -14,6 +14,7 @@ struct CupDriver {
     private(set) var speed = 0.0
     private(set) var passed = 0
     let finishTime: Double
+    func split(_ index: Int) -> Double { crossings[index] }
     var finished: Bool { passed == course.count }
     var progress: Double { Self.progress(course: course, passed: passed, x: x, z: z) }
 

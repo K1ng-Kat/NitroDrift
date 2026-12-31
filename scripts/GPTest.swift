@@ -24,6 +24,8 @@ struct GPTest {
         var times = [Double]()
         for index in 0..<3 {
             var bot = CupDriver(course: route, index: index, difficulty: tier.rawValue, wet: wet, round: round)
+            let splits = (0..<route.count).map { bot.split($0) }
+            precondition(splits.last == bot.finishTime && zip(splits, splits.dropFirst()).allSatisfy { $0 < $1 })
             precondition(bot.finishTime > 0 && bot.finishTime < Double(route.seconds))
             // A half-second seek still has to count every gate and lap in order.
             var prior = bot.progress
