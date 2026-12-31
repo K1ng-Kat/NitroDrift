@@ -44,7 +44,7 @@ final class DeliveryBeacon {
     }
 
     func update(_ session: GameSession, scene: SCNScene, x: Double, z: Double) {
-        guard let point = session.delivery?.stop.point ?? session.courseRace?.next, !session.photoMode,
+        guard session.mode != .cup, let point = session.delivery?.stop.point ?? session.courseRace?.next, !session.photoMode,
             session.raceResult == nil, hypot(point.x - x, point.z - z) < 165
         else {
             if node?.isHidden == false { node?.isHidden = true }

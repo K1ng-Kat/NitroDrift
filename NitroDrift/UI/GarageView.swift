@@ -5,6 +5,7 @@ struct GarageView: View {
     @ObservedObject var session: GameSession
     let back: () -> Void
     @State private var purchase: CarStyle?
+    @State private var lockedCup: GPCup?
     @State private var editingPlate = false
     @State private var plateText = ""
     @ObservedObject private var garage = GarageStyle.shared
@@ -55,6 +56,14 @@ struct GarageView: View {
             Button("Cancel", role: .cancel) {}
         } message: { style in
             Text("Add the \(style.title) to your garage and equip it now.")
+        }
+        .alert("Grand Prix reward", isPresented: Binding(
+            get: { lockedCup != nil },
+            set: { if !$0 { lockedCup = nil } }
+        ), presenting: lockedCup) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { cup in
+            Text("Finish first overall in the \(cup.title) on any difficulty to unlock the \(GarageLook.Wrap.prize(cup).title) wrap for all cars.")
         }
         .alert("Edit plate", isPresented: $editingPlate) {
             TextField("NITRO", text: Binding(
@@ -259,42 +268,66 @@ struct GarageView: View {
         session.feedback(.light)
     }
 
+    private func requiredCup(for pattern: GarageLook.Wrap) -> GPCup? {
+        guard let cup = pattern.prizeCup, !session.cupBook.gold(cup) else { return nil }
+        return cup
+    }
+
+    private func wrapButton(_ pattern: GarageLook.Wrap, look: GarageLook, compact: Bool) -> some View {
+        let selected = look.wrap == pattern
+        let locked = requiredCup(for: pattern)
+        return Button {
+            if let locked { lockedCup = locked }
+            else { change(\.wrap, to: pattern) }
+        } label: {
+            VStack(spacing: 2) {
+                WrapSwatch(paint: session.paint, pattern: pattern, accent: look.accent)
+                    .frame(height: compact ? 18 : 20)
+                HStack(spacing: 3) {
+                    if pattern.prizeCup != nil {
+                        Image(systemName: locked == nil ? "trophy.fill" : "lock.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.yellow)
+                    }
+                    Text(pattern.title)
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(selected ? NitroTheme.cyan : .white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                }
+            }
+            .padding(4)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .background(selected ? NitroTheme.cyan.opacity(0.18) : .white.opacity(0.065),
+                        in: RoundedRectangle(cornerRadius: 9))
+            .overlay {
+                if selected { RoundedRectangle(cornerRadius: 9).strokeBorder(NitroTheme.cyan) }
+            }
+        }
+        .buttonStyle(NitroPressStyle())
+        .accessibilityLabel(pattern.title)
+        .accessibilityHint(locked.map { "Locked. Win the \($0.title) on any difficulty." } ?? "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     private func wraps(width: CGFloat, compact: Bool) -> some View {
         let look = garage.look(for: session.carStyle)
         let size = min(29, (width - (compact ? 20 : 28)) / 6 - 8)
         let columns = Array(repeating: GridItem(.flexible(minimum: 0), spacing: 6), count: 3)
         return VStack(spacing: 0) {
             section("WRAP", look.wrap.title)
-                .padding(.bottom, 6)
-            LazyVGrid(columns: columns, spacing: 6) {
+                .padding(.bottom, 4)
+            LazyVGrid(columns: columns, spacing: 4) {
                 ForEach(GarageLook.Wrap.allCases, id: \.self) { pattern in
-                    let selected = look.wrap == pattern
-                    Button { change(\.wrap, to: pattern) } label: {
-                        VStack(spacing: 3) {
-                            WrapSwatch(paint: session.paint, pattern: pattern, accent: look.accent)
-                                .frame(height: compact ? 19 : 24)
-                            Text(pattern.title)
-                                .font(.system(size: 11, weight: .bold, design: .rounded))
-                                .foregroundStyle(selected ? NitroTheme.cyan : .white)
-                        }
-                        .padding(5)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .background(selected ? NitroTheme.cyan.opacity(0.18) : .white.opacity(0.065),
-                                    in: RoundedRectangle(cornerRadius: 9))
-                        .overlay {
-                            if selected { RoundedRectangle(cornerRadius: 9).strokeBorder(NitroTheme.cyan) }
-                        }
-                    }
-                    .buttonStyle(NitroPressStyle())
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    wrapButton(pattern, look: look, compact: compact)
                 }
             }
-            Spacer(minLength: 7)
+            Spacer(minLength: 4)
             section("ACCENT", look.accent.rawValue.capitalized)
             swatches(GarageLook.Accent.allCases, key: \.accent, value: look.accent, size: size) { $0.color }
-            Spacer(minLength: 7)
+            Spacer(minLength: 4)
             section("PRESETS", session.carStyle.title)
-                .padding(.bottom, 6)
+                .padding(.bottom, 4)
             HStack(spacing: 6) {
                 ForEach(GarageStyle.slots, id: \.self) { slot in
                     preset(slot: slot, car: session.carStyle)
@@ -375,6 +408,10 @@ struct GarageView: View {
             let equipped = entry.look == garage.look(for: car) && entry.paint == session.paint
             Menu {
                 Button {
+                    if let cup = requiredCup(for: entry.look.wrap) {
+                        lockedCup = cup
+                        return
+                    }
                     garage.set(entry.look, for: car)
                     session.setPaint(entry.paint)
                 } label: {
@@ -620,6 +657,42 @@ private struct WrapSwatch: View {
                 }
                 context.fill(squares, with: .linearGradient(Gradient(colors: [ink.opacity(0), ink]),
                     startPoint: .zero, endPoint: CGPoint(x: w * 0.65, y: 0)))
+            case .strobe:
+                for i in 0..<5 {
+                    let width = 0.16 * CGFloat(i + 1) * 0.16
+                    band(0.1 + CGFloat(i) * 0.16 - width * 0.5, width, slope: 0.13)
+                }
+            case .arrow:
+                var arrows = Path()
+                let step = w / 3
+                for i in 0..<3 {
+                    let x = CGFloat(i) * step
+                    let thickness = step * 0.39
+                    let tip = x + step * 0.55
+                    arrows.move(to: CGPoint(x: x, y: 0))
+                    arrows.addLine(to: CGPoint(x: tip, y: h / 2))
+                    arrows.addLine(to: CGPoint(x: x, y: h))
+                    arrows.addLine(to: CGPoint(x: x + thickness, y: h))
+                    arrows.addLine(to: CGPoint(x: tip + thickness, y: h / 2))
+                    arrows.addLine(to: CGPoint(x: x + thickness, y: 0))
+                    arrows.closeSubpath()
+                }
+                context.fill(arrows, with: .color(ink))
+            case .eclipse:
+                let scale = h / 1.8
+                let center = CGPoint(x: w / 2, y: h / 2)
+                func disc(_ radius: CGFloat, dx: CGFloat = 0, dy: CGFloat = 0) -> Path {
+                    Path(ellipseIn: CGRect(x: center.x + (dx - radius) * scale,
+                                           y: center.y + (dy - radius) * scale,
+                                           width: 2 * radius * scale, height: 2 * radius * scale))
+                }
+                context.fill(disc(0.52), with: .color(ink))
+                context.fill(disc(0.45, dx: 0.04, dy: -0.15), with: .color(base))
+                context.stroke(disc(0.665), with: .color(ink), lineWidth: scale * 0.08)
+                for side: CGFloat in [-1, 1] {
+                    let y = center.y + (0.81 * side - 0.045) * scale
+                    context.fill(Path(CGRect(x: 0, y: y, width: w, height: 0.09 * scale)), with: .color(ink))
+                }
             }
         }
         .overlay(LinearGradient(colors: [.white.opacity(0.3), .clear, .black.opacity(0.32)],

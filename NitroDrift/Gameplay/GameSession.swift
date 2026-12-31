@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-enum GamePhase { case menu, driving, garage, settings, events, levels, career, leaderboard, dispatch, lab }
+enum GamePhase { case menu, driving, garage, settings, events, levels, career, leaderboard, dispatch, lab, cup }
 
 enum StreetTimeOfDay: String, CaseIterable, Identifiable {
     case sunset = "Golden Hour"
@@ -29,6 +29,7 @@ enum GraphicsQuality: String, CaseIterable, Identifiable {
 }
 enum DriveMode: String, CaseIterable {
     case freeRide = "Free Ride"
+    case cup = "Grand Prix"
     case lab = "Route Lab"
     case series = "Street Series"
     case tour = "City Tour"
@@ -125,6 +126,9 @@ final class GameSession: ObservableObject {
     @Published var skillsEnabled = UserDefaults.standard.object(forKey: "skillChains") as? Bool ?? true {
         didSet { store.set(skillsEnabled, forKey: "skillChains") }
     }
+    @Published var cupBook = GPBook()
+    @Published var startLights = 0
+    var cupRace: GPRace?
     @Published var courseBook = CourseBook()
     var selectedCourse = CustomCourse.featured[0].route
     @Published var courseRace: CourseRace?
@@ -286,9 +290,18 @@ final class GameSession: ObservableObject {
     }
 
     func start(_ selection: DriveMode) {
+        if selection == .cup {
+            guard let race = cupRace else { return }
+            if let entry = race.entry, cupBook.table(entry).rounds.count != race.round { return }
+            race.reset(wet: weather == .rain)
+        } else { cupRace = nil }
+        startLights = selection == .cup ? 3 : 0
         clearSkills()
         previousBest = selection == .series ? bestTimes[String(currentLevel.id)] : eventTimes[selection.rawValue]
-        if selection == .lab {
+        if let race = cupRace {
+            previousBest = nil
+            courseRace = CourseRace(course: race.course, prior: nil, day: 0)
+        } else if selection == .lab {
             let best = courseBook.best(selectedCourse)
             previousBest = best?.total
             courseRace = CourseRace(course: selectedCourse, prior: best, day: CustomCourse.day())
@@ -311,7 +324,7 @@ final class GameSession: ObservableObject {
         photoMode = false
         frameRate = 0
         sprintTime = Double(selection.eventDetails.time)
-        if selection == .lab { sprintTime = Double(selectedCourse.seconds) }
+        if let run = courseRace { sprintTime = Double(run.course.seconds) }
         if selection == .series { sprintTime = Double(currentLevel.seconds) }
         sprintDistance = 0
         raceElapsed = 0
@@ -324,7 +337,7 @@ final class GameSession: ObservableObject {
         driftScore = 0
         raceCheckpoint = 0
         raceCheckpointTotal = 0
-        racePosition = 1
+        racePosition = selection == .cup ? 4 : 1
         heat = 0
         wantedLevel = 0
         damage = 0
@@ -386,7 +399,7 @@ final class GameSession: ObservableObject {
             return
         }
         sprintTime = max(0, sprintTime - delta)
-        if mode == .lab { return }
+        if mode == .lab || mode == .cup { return }
         if mode == .series {
             if currentLevel.goal == .distance { sprintDistance += max(0, meters) }
             let score = levelScore
@@ -536,6 +549,8 @@ final class GameSession: ObservableObject {
     func goToMenu() {
         clearSkills()
         Career.shared.flush()
+        cupRace = nil
+        startLights = 0
         courseRace = nil
         dispatchOpen = false
         delivery = nil
@@ -553,8 +568,8 @@ final class GameSession: ObservableObject {
     func resetCar() {
         clearSkills()
         // A teleport could bypass a long leg. Reset the clock and gates together.
-        if mode == .lab && phase == .driving {
-            start(.lab)
+        if (mode == .lab || mode == .cup) && phase == .driving {
+            start(mode)
             return
         }
         if delivery?.pickup == false { cancelDelivery() }

@@ -29,6 +29,8 @@ final class StreetSystems {
     private let scene: SCNScene
     private var traffic: [MovingCar] = []
     private var rival: MovingCar?
+    private var gridCars = [SCNNode]()
+    private var gridActive = false
     private var police: [MovingCar] = []
     private var gates: [SCNNode] = []
     // One load of the lightest bundled car. Clones share the windows,
@@ -75,7 +77,7 @@ final class StreetSystems {
         tickTime = 0
         cleanPass = false
         for i in traffic.indices {
-            traffic[i].node.isHidden = false
+            traffic[i].node.isHidden = mode == .cup
             traffic[i].pass = ClosePass()
         }
         if let rival { rival.node.removeFromParentNode() }
@@ -84,7 +86,7 @@ final class StreetSystems {
         police.removeAll()
         session.raceCheckpointTotal = (mode == .circuit || mode == .online) ? Self.checkpoints.count : 0
         session.raceCheckpoint = 0
-        session.racePosition = 1
+        session.racePosition = mode == .cup ? 4 : 1
 
         if mode == .circuit {
             var bot = MovingCar(node: makeVehicle(color: UIColor(red: 1, green: 0.33, blue: 0.14, alpha: 1)),
@@ -113,6 +115,7 @@ final class StreetSystems {
         tickTime += dt
         signalTime += dt
         citySignals.update(time: signalTime, delta: dt)
+        if session.mode == .cup { return 0 }
         coolDown = max(0, coolDown - dt)
 
         for i in traffic.indices {
@@ -326,9 +329,41 @@ final class StreetSystems {
     }
 
     // Reuse the exact rendered transforms, including police and rivals.
+    // Non-contact races close the course to traffic. Suppress overlapping
+    // cars in the player's lane and the chase-camera corridor on overtakes.
+    func showGrid(_ race: GPRace?, x: Double, z: Double, heading: Double, camera: Int) {
+        guard let race else {
+            if gridActive {
+                gridActive = false
+                for car in gridCars { car.isHidden = true }
+                for car in traffic { car.node.isHidden = false }
+            }
+            return
+        }
+        gridActive = true
+        if gridCars.isEmpty {
+            for i in 0..<3 {
+                let paint: CarPaint = [CarPaint.magenta, .sunburst, .venom][i]
+                gridCars.append(makeVehicle(color: paint.color, gridIndex: i))
+            }
+        }
+        let s = sin(heading), c = cos(heading)
+        for i in race.drivers.indices {
+            let car = gridCars[i], rival = race.drivers[i]
+            let dx = rival.x - x, dz = rival.z - z
+            let forward = dx * s - dz * c, lateral = abs(dx * c + dz * s)
+            let back = camera == 0 ? -9.5 : -4.5
+            let overlap = forward > back && forward < 4.65 && lateral < 2.25
+            car.isHidden = rival.finished || overlap || dx * dx + dz * dz > 175 * 175
+            if !car.isHidden {
+                car.position = SCNVector3(Float(rival.x), 0, Float(rival.z))
+                car.eulerAngles.y = -Float(rival.heading)
+            }
+        }
+    }
+
     func collectLights(in grid: inout VehicleLightGrid, near eye: SIMD2<Float>) {
-        func add(_ car: MovingCar) {
-            let node = car.node
+        func add(_ node: SCNNode) {
             guard !node.isHidden else { return }
             let position = SIMD2(node.position.x, node.position.z)
             guard simd_distance_squared(position, eye) < 150 * 150 else { return }
@@ -342,9 +377,13 @@ final class StreetSystems {
                          head: [0.76, 1.06, 2.30, 23], tail: [0.80, 0.97, 2.25, 3.6])
             }
         }
-        for car in traffic { add(car) }
-        if let rival { add(rival) }
-        for car in police { add(car) }
+        if gridActive {
+            for car in gridCars { add(car) }
+            return
+        }
+        for car in traffic { add(car.node) }
+        if let rival { add(rival.node) }
+        for car in police { add(car.node) }
     }
 
     func illuminate(using lights: NightLighting?, night: Bool) {
@@ -357,7 +396,7 @@ final class StreetSystems {
         }
     }
 
-    private func makeVehicle(color: UIColor, police: Bool = false) -> SCNNode {
+    private func makeVehicle(color: UIColor, police: Bool = false, gridIndex: Int? = nil) -> SCNNode {
         let root = SCNNode()
         let paint = VehicleFinish.paint(color)
         paintwork.add(paint)
@@ -388,6 +427,12 @@ final class StreetSystems {
                 taillights.add(lamp)
                 lamp.emission.intensity = nightLights != nil ? 6 : 1.75
             }
+        }
+        if let i = gridIndex {
+            var look = GarageLook()
+            look.wrap = GarageLook.Wrap.prize(GPCup.allCases[i])
+            look.accent = [GarageLook.Accent.pearl, .carbon, .carbon][i]
+            VehicleFinish.applyWrap(paint, look: look)
         }
         paint.setValue(Float(nightLights != nil ? 1 : 0), forKey: "ndNightBrake")
         nightLights?.setNight(true, on: paint)

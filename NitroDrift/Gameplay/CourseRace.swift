@@ -55,6 +55,11 @@ extension GameSession {
               hypot(x - point.x, z - point.z) < 15 else { return }
         let message = run.pass(raceElapsed)
         if run.complete {
+            if mode == .cup {
+                courseRace = run
+                finishGrandPrix()
+                return
+            }
             run.bonus = courseBook.finish(run.course, splits: run.splits, day: run.day)
             courseRace = run
             completeEvent(won: true, distance: run.splits.count,

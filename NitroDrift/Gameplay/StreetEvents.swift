@@ -75,7 +75,7 @@ extension GameSession {
         guard !isPaused else { return }
         if toast != nil && raceElapsed >= hideNoticeAt { toast = nil }
         if mode == .driftRush && multiplier != 1 && raceElapsed - lastSlide > 2 { multiplier = 1 }
-        if mode == .lab {
+        if mode == .lab || mode == .cup {
             observeCourse(x: x, z: z)
             return
         }
@@ -126,7 +126,7 @@ extension GameSession {
 
     func eventSummary(_ result: RaceResult) -> String {
         switch mode {
-        case .lab: return courseRace?.progress ?? ""
+        case .lab, .cup: return courseRace?.progress ?? ""
         case .series: return currentLevel.score(result.distance)
         case .driftRush: return "\(result.distance) PTS"
         case .tour, .speedTraps: return "\(result.distance)/\(mode.course.count) SITES"

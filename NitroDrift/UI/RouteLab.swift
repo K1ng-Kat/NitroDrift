@@ -14,6 +14,7 @@ struct RouteLab: View {
     @State private var entered = ""
     @State private var error = false
     @State private var hint = ""
+    @State private var rivals = false
     @State private var removePin = false
     private var daily: CustomCourse { CustomCourse.daily(day) }
     private var course: CustomCourse { draft ?? daily }
@@ -224,16 +225,27 @@ struct RouteLab: View {
                         .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
                 }
             }
-            Button { session.runCourse(course) } label: {
-                HStack {
-                    Text("RACE").font(.system(size: tight ? 17 : 20, weight: .black)).italic()
-                    Spacer()
-                    Image(systemName: "flag.checkered")
+            HStack(spacing: 6) {
+                Button { session.runCourse(course) } label: {
+                    Text("TIME TRIAL").frame(maxWidth: .infinity, minHeight: tight ? 42 : 50)
+                        .foregroundStyle(NitroTheme.background)
+                        .background(tint, in: RoundedRectangle(cornerRadius: 11))
                 }
-                .padding(.horizontal, 15).frame(height: tight ? 42 : 50)
-                .foregroundStyle(NitroTheme.background)
-                .background(tint, in: RoundedRectangle(cornerRadius: 12))
-            }.disabled(!course.ready).opacity(course.ready ? 1 : 0.4)
+                Button { rivals = true } label: {
+                    Text("RIVALS").frame(maxWidth: .infinity, minHeight: tight ? 42 : 50)
+                        .foregroundStyle(NitroTheme.gold)
+                        .background(NitroTheme.gold.opacity(0.16), in: RoundedRectangle(cornerRadius: 11))
+                        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(NitroTheme.gold.opacity(0.65)) }
+                }
+                .confirmationDialog("Race three rivals", isPresented: $rivals, titleVisibility: .visible) {
+                    ForEach(GPClass.allCases, id: \.rawValue) { tier in
+                        Button("\(tier.title) · \(tier.scale(course.prize)) CR for 1st") {
+                            session.raceRivals(course, tier: tier)
+                        }
+                    }
+                } message: { Text("Non-contact race. Personal bests and daily bonuses stay in Time Trial.") }
+            }.font(.system(size: tight ? 14 : 16, weight: .black)).fontWidth(.condensed).italic()
+                .disabled(!course.ready).opacity(course.ready ? 1 : 0.4)
         }
     }
 }

@@ -31,6 +31,7 @@ struct DriveHome: View {
                     .padding(.bottom, tight ? 3 : 8)
                     .lineLimit(1).minimumScaleFactor(0.7)
                     option("Free Ride", "steeringwheel", hero: true) { session.start(.freeRide) }
+                    option("Grand Prix", "trophy.fill", count: "\(session.cupBook.trophies)/9") { navigate(.cup) }
                     option(
                         "Street Series", "flag.checkered",
                         count: "\(session.bestTimes.count)/\(StreetLevel.all.count)"
@@ -115,7 +116,7 @@ struct DriveHome: View {
         Button(action: action) {
             HStack(spacing: 11) {
                 Image(systemName: icon).font(.system(size: 17, weight: .bold))
-                    .frame(width: 20).foregroundStyle(hero ? NitroTheme.background : accent)
+                    .frame(width: 20).foregroundStyle(hero ? NitroTheme.background : (icon == "trophy.fill" ? NitroTheme.gold : accent))
                 Text(title.uppercased()).font(.system(size: hero ? 19 : 16, weight: .black))
                     .fontWidth(.condensed).italic().tracking(0.6).lineLimit(1).minimumScaleFactor(0.72)
                 Spacer(minLength: 0)

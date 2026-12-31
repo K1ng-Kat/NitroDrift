@@ -69,5 +69,65 @@ struct FrameBudgetTest {
             precondition(s > 0 && s <= scale && w * h * s * s <= budget)
         }
         print("PASS: frame pacing, thermal floor, recovery and render budgets")
+        testSustainedLoad()
+        testMirrorLevels()
+    }
+
+    private static func testSustainedLoad() {
+        for hz in [60, 90, 120] {
+            var budget = FrameBudget()
+            var seconds = 0.0
+            func observe(_ fps: Double, driving: Bool = true) {
+                seconds += 2
+                budget.observe(fps: fps, target: hz, now: seconds, minimum: 0, driving: driving)
+            }
+            observe(18)
+            let floor = budget.scale(width: 874, height: 402, native: 3, pixels: 2_200_000)
+            for _ in 0..<30 { observe(50) }
+            precondition(budget.level == 3, "No emergency reduction on a near-60 or half-rate display")
+            observe(24)
+            observe(0)
+            observe(24)
+            observe(20, driving: false)
+            observe(24)
+            precondition(budget.level == 3, "Stalls separated by pauses or missed samples are independent")
+            observe(40)
+            precondition(budget.level == 4, "A sustained slowdown after a minute should get extra headroom")
+            let reserve = budget.scale(width: 874, height: 402, native: 3, pixels: 2_200_000)
+            precondition(reserve >= 1 && reserve * reserve < 0.72 * floor * floor)
+            precondition(budget.scale(width: 667, height: 375, native: 1, pixels: 1_080_000) == 1)
+            for _ in 0..<10 { observe(60) }
+            precondition(budget.level == 4, "Avoid rapid repeated reallocations")
+            for _ in 0..<2 { observe(60) }
+            precondition(budget.level == 3, "Recover from emergency load even when ProMotion settles at 60")
+            observe(43)
+            observe(44)
+            for _ in 0..<12 { observe(60) }
+            precondition(budget.level == 4, "Back off if returning to the previous scale immediately saturates the GPU")
+            for _ in 0..<12 { observe(60) }
+            precondition(budget.level == 3, "A failed recovery probe must not permanently lower quality")
+            for _ in 0..<30 { observe(Double(hz)) }
+            precondition(budget.level == 0, "Return to the chosen preset after sustained recovery")
+        }
+        var lowPower = FrameBudget()
+        for t in 1...40 {
+            lowPower.observe(fps: 30, target: 30, now: Double(t * 2), minimum: 3, driving: true)
+        }
+        precondition(lowPower.level == 3, "Thermal throttling must not be mistaken for a missed drive budget")
+        print("PASS: sustained overload, pause isolation, refresh-rate changes and resolution recovery")
+    }
+
+    private static func testMirrorLevels() {
+        // Sample heights across phone and tablet drawables. Check against
+        // the two extreme materials and the furthest offset in waterFilm.
+        for height in 32...2048 {
+            let count = FrameBudget.mirrorMipCount(height: height)
+            let factor = min(3.6, max(1.0, log2(Double(height) * 0.011)))
+            let lastTap = max(0.44, (0.48 + 0.65) * factor) + 1.1
+            precondition(Double(count - 1) >= lastTap && Double(count - 2) < lastTap)
+        }
+        precondition(FrameBudget.mirrorMipCount(height: 350) == 5)
+        precondition(FrameBudget.mirrorMipCount(height: 2048) == 7)
+        print("PASS: road mirror retains every mip sampled by wet asphalt and puddles")
     }
 }

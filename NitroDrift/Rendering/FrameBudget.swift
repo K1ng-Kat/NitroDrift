@@ -31,8 +31,23 @@ struct FrameBudget {
     private var fastWindows = 0
     private var slowMenuWindows = 0
     private var nextRise = 0.0
+    private var lastReserveExit = -Double.infinity
+    private var reserveHold = 24.0
 
-    var multiplier: Double { [1.0, 0.89, 0.79, 0.70][level] }
+    // Keep the normal four steps for short stalls and high-refresh tuning.
+    // The last step is reserved for sustained misses at the normal floor.
+    private static let scales = [1.0, 0.89, 0.79, 0.70, 0.58]
+    private static let reserve = scales.count - 1
+    private static let normalFloor = reserve - 1
+    var multiplier: Double { Self.scales[level] }
+
+    // CityVisuals.waterFilm blends puddle LOD 0.44 with a roughness term
+    // at most 1.13 times the height factor. Its last tap adds 1.1. Keep
+    // both sides of trilinear interpolation, including mip zero.
+    static func mirrorMipCount(height: Int) -> Int {
+        let factor = min(3.6, max(1.0, log2(Double(max(1, height)) * 0.011)))
+        return 1 + Int(ceil(1.13 * factor + 1.1))
+    }
 
     mutating func observe(fps: Double, target: Int, now: Double, minimum: Int, driving: Bool,
                           menu: Bool = false) {
@@ -45,7 +60,7 @@ struct FrameBudget {
         } else {
             slowMenuWindows = 0
         }
-        let floor = slowEntry ? 3 : min(3, max(0, minimum))
+        let floor = slowEntry ? Self.normalFloor : min(Self.normalFloor, max(0, minimum))
         if level < floor {
             level = floor
             slowWindows = 0
@@ -54,27 +69,42 @@ struct FrameBudget {
             return
         }
         // Pauses and missed samples must not trigger quality changes.
-        guard driving, fps > 0 else {
+        guard driving, fps > 0, target > 0 else {
             slowWindows = 0
             fastWindows = 0
             return
         }
+        // A 120 Hz request should never spend the emergency margin simply
+        // because ProMotion settled at 60 Hz. Apply that same rule on exit
+        // so 60 stable frames/s can buy back the normal resolution floor.
+        let baseline = Double(min(60, target))
         let ratio = fps / Double(target)
-        slowWindows = ratio < 0.88 ? slowWindows + 1 : 0
-        fastWindows = ratio > 0.97 ? fastWindows + 1 : 0
-        if level < 3 && (slowWindows >= 2 || ratio < 0.63) {
+        let overloaded = level < Self.normalFloor ? ratio < 0.88 : fps < 0.80 * baseline
+        let stable = level == Self.reserve ? fps > 0.97 * baseline : ratio > 0.97
+        slowWindows = overloaded ? slowWindows + 1 : 0
+        fastWindows = stable ? fastWindows + 1 : 0
+        let severe = level < Self.normalFloor && ratio < 0.63
+        if level < Self.reserve && (slowWindows >= 2 || severe) {
             // At 20 FPS on a 60 Hz display even half the current pixel
             // count cannot reach the target. Avoid allocating three sets
             // of film and mirror textures in rapid succession.
-            if fps < 30 && ratio < 0.40 {
-                level = 3
+            if level < Self.normalFloor && fps < 30 && ratio < 0.40 {
+                level = Self.normalFloor
             } else {
                 level += 1
             }
             slowWindows = 0
-            nextRise = now + 24
+            fastWindows = 0
+            // If a recovery probe immediately saturated the GPU, back off
+            // before trying again. A new slowdown later gets the short hold.
+            if level == Self.reserve {
+                reserveHold = now - lastReserveExit <= 8 ? min(96, reserveHold * 2) : 24
+            }
+            nextRise = now + (level == Self.reserve ? reserveHold : 24)
         } else if level > floor && fastWindows >= 8 && now >= nextRise {
+            if level == Self.reserve { lastReserveExit = now }
             level -= 1
+            slowWindows = 0
             fastWindows = 0
             nextRise = now + 18
         }

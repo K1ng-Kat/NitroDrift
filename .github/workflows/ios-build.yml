@@ -58,6 +58,12 @@ jobs:
           "$RUNNER_TEMP/courses"
           swiftc NitroDrift/Gameplay/SkillChain.swift scripts/SkillTest.swift -o "$RUNNER_TEMP/skills"
           "$RUNNER_TEMP/skills"
+          swiftc NitroDrift/World/{CitySite,CityMapGeometry,StreetRoute,CustomCourse,CupDriver}.swift \
+            NitroDrift/Gameplay/CarDynamics.swift scripts/CupDriverTest.swift -o "$RUNNER_TEMP/cup-driver"
+          "$RUNNER_TEMP/cup-driver"
+          swiftc NitroDrift/World/{CitySite,CityMapGeometry,StreetRoute,CustomCourse,CupDriver,GrandPrix}.swift \
+            scripts/GPTest.swift -o "$RUNNER_TEMP/gp-test"
+          "$RUNNER_TEMP/gp-test"
       - name: Install night lighting probes in the disposable simulator checkout
         if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[visual]')
         run: |
@@ -167,7 +173,7 @@ jobs:
             echo "Missing simulator signal $1"
             return 1
           }
-          for screen in settings reverse map mapgate garage custom wraps plates levels challenge cleared medals ghost home career events dispatch pickup delivery paid relay tour photo lab editor labmap labgate labfinish legend combo chain banked stats assists; do
+          for screen in settings reverse map mapgate garage custom wraps plates levels challenge cleared medals ghost home career events dispatch pickup delivery paid relay tour photo lab editor labmap labgate labfinish legend combo chain banked stats assists cups grid arch gpfinish scores resume gpmap gpturn podium prize rivals gptimeout gpreturn; do
             wait_for_capture "$screen-ready"
             sleep 1
             xcrun simctl io "$DEVICE" screenshot "$RUNNER_TEMP/pbr-live-$screen.png"

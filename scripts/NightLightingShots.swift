@@ -42,6 +42,10 @@ enum NightLightingShots {
         precondition(GameSession().highFrameRateEnabled)
         session.easyDrive = false
         var pedal: RacingTouchControl?
+        let gpEntry = GPEntry(cup: .neon, tier: .club)
+        let sprint = gpEntry.cup.stages[0].course
+        var oldPB: Double?
+        var oldGhost: Data?
         var stage = 0
         var stopZ = 0.0
         var driveStart = 0.0
@@ -363,6 +367,128 @@ enum NightLightingShots {
                 UserDefaults.standard.removeObject(forKey: "probe.stats")
                 UserDefaults.standard.removeObject(forKey: "probe.settingsTab")
                 NSLog("ND-PERF PASS skills, plates, saved route, reset, three live checkpoints, time and ghost, Legend objectives")
+                oldPB = session.courseBook.best(sprint)?.total
+                oldGhost = UserDefaults.standard.data(forKey: CourseBook.ghostKey(sprint.code))
+                session.phase = .cup
+                session.cupBook.choose(GPEntry(cup: .crown, tier: .elite))
+                mark("cups-ready")
+                stage = 40
+            case 40 where seen("cups-seen"):
+                session.beginCup(gpEntry)
+                session.input.gas = true
+                session.input.nitro = true
+                stage = 41
+            case 41 where session.isDriveReady && session.startLights == 2:
+                precondition(session.raceElapsed == 0 && session.racePosition == 4 && session.speedKPH == 0)
+                link.isPaused = true
+                mark("grid-ready")
+                stage = 42
+            case 42 where seen("grid-seen"):
+                link.isPaused = false
+                stage = 43
+            case 43 where session.playerZ < -90:
+                link.isPaused = true
+                mark("arch-ready")
+                stage = 44
+            case 44 where seen("arch-seen"):
+                link.isPaused = false
+                stage = 45
+            case 45 where session.playerZ < -389:
+                link.isPaused = true
+                mark("gpfinish-ready")
+                stage = 46
+            case 46 where seen("gpfinish-seen"):
+                link.isPaused = false
+                stage = 47
+            case 47 where session.raceResult != nil:
+                precondition(session.raceResult?.won == true && session.racePosition == 1)
+                precondition(GameSession().cupBook.table(gpEntry).rounds.count == 1)
+                precondition(oldPB == session.courseBook.best(sprint)?.total)
+                precondition(oldGhost == UserDefaults.standard.data(forKey: CourseBook.ghostKey(sprint.code)))
+                mark("scores-ready")
+                stage = 48
+            case 48 where seen("scores-seen"):
+                session.leaveGrid()
+                precondition(session.phase == .cup && session.cupRace == nil)
+                mark("resume-ready")
+                stage = 49
+            case 49 where seen("resume-seen"):
+                session.beginCup(gpEntry)
+                session.resetCar()
+                precondition(session.cupRace?.round == 1 && session.startLights == 3)
+                session.togglePause()
+                world.advance(0.05, session: session)
+                precondition(session.cupRace?.lights == 3)
+                session.togglePause()
+                session.input.gas = true
+                stage = 50
+            case 50 where session.raceElapsed > 6:
+                link.isPaused = true
+                session.setMapOpen(true)
+                mark("gpmap-ready")
+                stage = 51
+            case 51 where seen("gpmap-seen"):
+                session.setMapOpen(false)
+                link.isPaused = false
+                stage = 52
+            case 52 where session.playerZ < -237:
+                link.isPaused = true
+                mark("gpturn-ready")
+                stage = 53
+            case 53 where seen("gpturn-seen"):
+                link.isPaused = false
+                // Inject ordered gate crossings for the last two classifications.
+                for n in 1...2 {
+                    if n == 2 { session.beginCup(gpEntry) }
+                    let course = gpEntry.cup.stages[n].course
+                    for i in 0..<course.count {
+                        let p = CustomCourse.point(course.gates[i % course.gates.count])
+                        session.raceElapsed = Double(i + 1) * 7
+                        session.observeCourse(x: p.x, z: p.z)
+                    }
+                    precondition(session.raceResult?.won == true)
+                }
+                precondition(session.cupRace?.newWrap == "Strobe" && GameSession().cupBook.gold(.neon))
+                mark("podium-ready")
+                stage = 54
+            case 54 where seen("podium-seen"):
+                session.goToMenu()
+                session.phase = .garage
+                var look = GarageStyle.shared.look(for: session.carStyle)
+                look.wrap = .strobe
+                look.accent = .cyan
+                GarageStyle.shared.set(look, for: session.carStyle)
+                GarageStyle.shared.tab = .wraps
+                mark("prize-ready")
+                stage = 55
+            case 55 where seen("prize-seen"):
+                session.raceRivals(loop, tier: .pro)
+                session.input.gas = true
+                stage = 56
+            case 56 where session.raceElapsed > 2.3:
+                link.isPaused = true
+                mark("rivals-ready")
+                stage = 57
+            case 57 where seen("rivals-seen"):
+                let saved = session.cash
+                session.raceElapsed = Double(loop.seconds) + 0.1
+                session.checkCourseTimeout()
+                precondition(session.raceResult?.won == false && session.cash == saved)
+                precondition(session.cupBook.table(gpEntry).rounds.count == 3)
+                link.isPaused = false
+                mark("gptimeout-ready")
+                stage = 58
+            case 58 where seen("gptimeout-seen"):
+                session.leaveGrid()
+                precondition(session.phase == .lab && session.courseBook.draft == loop)
+                session.start(.freeRide)
+                precondition(session.courseRace == nil && session.cupRace == nil && session.startLights == 0)
+                stage = 59
+            case 59 where session.isDriveReady:
+                mark("gpreturn-ready")
+                stage = 60
+            case 60 where seen("gpreturn-seen"):
+                NSLog("ND-PERF PASS grid, race, finish, PB/ghost isolation, standings, reset, pause, unlock, rivals and Free Ride")
                 timer.invalidate()
                 NSLog("ND-PERF PASS navigation, garage, wraps, medals, ghost, career, delivery, tour and photo mode")
                 mark("controls-done")

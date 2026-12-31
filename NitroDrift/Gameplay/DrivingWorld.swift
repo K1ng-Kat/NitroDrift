@@ -9,6 +9,7 @@ import simd
 final class DrivingWorld {
     let scene = SCNScene()
     let film = FilmShutter()
+    private let cupGantry = CupGantry()
     private lazy var streets = StreetSystems(scene: scene)
     private lazy var tireTrails = TireTrails(scene: scene)
     private let tireSpray = TireSpray()
@@ -121,7 +122,7 @@ final class DrivingWorld {
         customs.sync(displayedStyle, chassis: car, body: vehicleVisual, paint: paintMaterial,
                      fallback: fallbackHeads != nil)
 
-        if session.phase == .driving && !session.isPaused && !stageOnly {
+        if session.phase == .driving && !session.isPaused && !stageOnly && !session.waitForLights(delta) {
             simulate(delta, session: session)
             personalGhost.advance(session, source: vehicleVisual, scene: scene,
                                   x: positionX, z: positionZ, heading: heading)
@@ -131,6 +132,11 @@ final class DrivingWorld {
             tireSpray.update(wet: false, speed: 0, quality: session.graphicsQuality)
         }
 
+        let gp = session.phase == .driving ? session.cupRace : nil
+        streets.showGrid(gp, x: positionX, z: positionZ, heading: heading, camera: session.cameraMode)
+        cupGantry.update(in: scene, course: session.raceResult == nil ? gp?.course : nil,
+                         passed: session.courseRace?.splits.count ?? 0,
+                         x: positionX, z: positionZ, cameraMode: session.cameraMode)
         deliveryBeacon.update(session, scene: scene, x: positionX, z: positionZ)
         if session.mode == .online && session.phase == .driving && OnlineRacing.shared.connected,
            let rival = OnlineRacing.shared.remoteState {
@@ -418,11 +424,12 @@ final class DrivingWorld {
         }
         // Evaluate custom splits at the clock time of this position. Give
         // a gate reached exactly at the deadline precedence over timeout.
-        if session.mode == .lab {
+        if session.mode == .lab || session.mode == .cup {
             session.updateSprint(delta: dt, meters: velocity * dt)
             if session.raceResult == nil {
                 session.observeStreets(x: positionX, z: positionZ, speed: velocity)
                 session.checkCourseTimeout()
+                session.updateGrid(x: positionX, z: positionZ)
             }
         } else {
             session.observeStreets(x: positionX, z: positionZ, speed: velocity)

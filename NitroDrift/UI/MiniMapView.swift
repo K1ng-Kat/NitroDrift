@@ -80,6 +80,13 @@ struct MiniMapView: View {
                     context.draw(label,at:p)
                 }
             }
+            if let race = session.cupRace {
+                for (i, driver) in race.drivers.enumerated() where !driver.finished {
+                    let dot = circle(map.point(driver.x, driver.z), expanded ? 5 : 3)
+                    context.fill(dot, with: .color(GPGrid.color(i + 1)))
+                    context.stroke(dot, with: .color(.black), lineWidth: 1)
+                }
+            }
             if let rival {
                 let pin = circle(rival, expanded ? 5 : 3)
                 context.fill(pin, with: .color(.red))

@@ -112,7 +112,9 @@ struct DrivingHUD: View {
 
                 if !session.isPaused && !session.isMapOpen {
                     VStack {
-                        if let message = session.toast {
+                        if session.startLights != 0, let gp = session.cupRace {
+                            GPStartLights(number: session.startLights, name: gp.title)
+                        } else if let message = session.toast {
                             Label(message,systemImage:"sparkles").foregroundStyle(.white)
                                 .lineLimit(1).minimumScaleFactor(0.70).padding(.horizontal,14).frame(height:34)
                                 .background(NitroTheme.background.opacity(0.92), in: Capsule())
@@ -128,7 +130,11 @@ struct DrivingHUD: View {
                 if session.isPaused && !session.photoMode {
                     Color.black.opacity(0.85).ignoresSafeArea()
                     if let result = session.raceResult {
-                        FinishView(session: session, result: result)
+                        if let race = session.cupRace {
+                            GPFinishView(session: session, race: race, result: result)
+                        } else {
+                            FinishView(session: session, result: result)
+                        }
                     } else if session.dispatchOpen {
                         DispatchBoard(session: session) { session.dispatchOpen = false }
                     } else {
@@ -161,7 +167,10 @@ struct DrivingHUD: View {
                         session.openDispatch()
                     }
                 }
-                if session.mode == .lab {
+                if let gp = session.cupRace {
+                    NitroButton(title: gp.entry == nil ? "Route Lab" : "Grand Prix",
+                                symbol: "flag.checkered", minimumHeight: 44) { session.leaveGrid() }
+                } else if session.mode == .lab {
                     NitroButton(title:"Route Lab",symbol:"map.fill",minimumHeight:44) {
                         session.goToMenu()
                         session.phase = .lab
@@ -182,6 +191,17 @@ struct DrivingHUD: View {
             actionIcon("pause.fill", accessibility: "Pause") { session.togglePause() }
 
             VStack(alignment: .leading, spacing: 1) {
+                if let gp = session.cupRace {
+                    HStack(spacing: 6) {
+                        Text("P\(session.racePosition)/4").font(.system(size: compact ? 19 : 23, weight: .black)).italic()
+                            .foregroundStyle(session.racePosition == 1 ? NitroTheme.lime : NitroTheme.gold)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(gp.label)
+                            Text(session.showFPS ? "\(session.frameRate) FPS" : String(format: "%.1f s", session.raceElapsed))
+                                .foregroundStyle(NitroTheme.cyan)
+                        }.font(.system(size: compact ? 9 : 11, weight: .black, design: .monospaced))
+                    }
+                } else {
                 Text(session.district + (session.showFPS ? " · \(session.frameRate) FPS" : (session.weather == .rain ? " · RAIN" : "")))
                     .font(.system(size: compact ? 9 : 12, weight: .heavy, design: .monospaced))
                     .foregroundStyle(NitroTheme.cyan)
@@ -192,6 +212,7 @@ struct DrivingHUD: View {
                 }
                 .font(.system(size: compact ? 9 : 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.82))
+                }
             }
             .lineLimit(1)
             .minimumScaleFactor(0.75)
@@ -257,7 +278,7 @@ struct DrivingHUD: View {
     private var detail: String {
         switch session.mode {
         case .freeRide: return ""
-        case .lab: return session.courseRace?.progress ?? ""
+        case .lab, .cup: return session.courseRace?.progress ?? ""
         case .tour: return "SITE \(session.sitesPassed)/5"
         case .speedTraps: return "\(session.sitesPassed)/3  80+ KM/H"
         case .driftRush: return "\(session.rushScore)/500   ×\(session.multiplier)"

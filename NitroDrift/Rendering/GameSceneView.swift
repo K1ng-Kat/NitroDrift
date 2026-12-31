@@ -37,6 +37,8 @@ struct GameSceneView: UIViewRepresentable {
         private var roadReference: SCNNode?
         private var configuredNight: Bool?
         private var refractionActive = false
+        private var recordingActive = false
+        private var filmAttached = false
         private var displayLink: CADisplayLink?
         private var previousTimestamp: CFTimeInterval = 0
         private var previousMirror: CFTimeInterval = 0
@@ -47,6 +49,7 @@ struct GameSceneView: UIViewRepresentable {
         private var pendingDrive: (token: Int, before: Int, since: CFTimeInterval)?
         private var target = 0
         private var activeDrive = false
+        private var paused = false
         private var highFrameRate = false
         private var pressure = 0
         private var lowPower = false
@@ -65,6 +68,14 @@ struct GameSceneView: UIViewRepresentable {
             let weather = session.weather
             InstancedMesh.prewarm()
             AudioDirector.shared.prepare()
+            // Once SwiftUI has had a chance to lay out the view, prepare the
+            // drawable and film passes while the worker is building the city.
+            // Recheck both below in case options changed during launch.
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, self.view === view else { return }
+                self.refreshBudget(view, now: CACurrentMediaTime(), force: true)
+                self.configureFilm(view, world: nil)
+            }
             // No view, input, observed session or live nodes cross this boundary.
             DispatchQueue.global(qos: .userInitiated).async { [weak self, weak view] in
                 let built = autoreleasepool {
@@ -92,6 +103,7 @@ struct GameSceneView: UIViewRepresentable {
 
         private func attach(_ world: DrivingWorld, to view: SCNView) {
             self.world = world
+            refreshBudget(view, now: CACurrentMediaTime(), force: true)
             configureFilm(view, world: world)
             stageFrame(world, in: view, now: CACurrentMediaTime())
             view.scene = world.scene
@@ -127,7 +139,7 @@ struct GameSceneView: UIViewRepresentable {
             view.setNeedsDisplay()
         }
 
-        private func configureFilm(_ view: SCNView, world: DrivingWorld) {
+        private func configureFilm(_ view: SCNView, world: DrivingWorld?) {
             let useRefraction = session.graphicsQuality == .ultra
                 && session.weather == .rain && session.screenRefractionEnabled
             let night = session.timeOfDay == .night
@@ -137,14 +149,18 @@ struct GameSceneView: UIViewRepresentable {
             } else {
                 captured = view.window?.screen.isCaptured ?? false
             }
-            guard configuredNight != night || refractionActive != useRefraction ||
-                    world.film.recording != captured else { return }
+            if configuredNight != night || refractionActive != useRefraction || recordingActive != captured {
+                view.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: useRefraction,
+                                                                recording: captured)
+                configuredNight = night
+                refractionActive = useRefraction
+                recordingActive = captured
+                filmAttached = false
+            }
+            guard !filmAttached, let world else { return }
+            filmAttached = true
             world.film.recording = captured
-            view.technique = ScreenSpaceWater.makeTechnique(night: night, refraction: useRefraction,
-                                                            recording: captured)
-            configuredNight = night
             roadReference?.removeFromParentNode()
-            refractionActive = useRefraction
             if refractionActive && view.technique != nil {
                 let grid = roadReference ?? ScreenSpaceWater.referenceGrid()
                 roadReference = grid
@@ -156,7 +172,7 @@ struct GameSceneView: UIViewRepresentable {
             guard displayLink == nil else { return }
             let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
             displayLink = link
-            if let view { refreshBudget(view, now: CACurrentMediaTime(), force: true) }
+            setCadence(target)
             link.add(to: .main, forMode: .common)
             NotificationCenter.default.addObserver(self, selector: #selector(suspend),
                 name: UIApplication.willResignActiveNotification, object: nil)
@@ -196,6 +212,13 @@ struct GameSceneView: UIViewRepresentable {
                           height: (view.bounds.height * scale).rounded())
         }
 
+        private func setCadence(_ hz: Int) {
+            // Match the simulation clock to SceneKit. ProMotion can step
+            // down between 120 and 60 when a frame takes longer to draw.
+            displayLink?.preferredFrameRateRange = CAFrameRateRange(
+                minimum: Float(min(60, hz)), maximum: Float(hz), preferred: Float(hz))
+        }
+
         private func refreshBudget(_ view: SCNView, now: Double, force: Bool = false) {
             let driving = session.phase == .driving && !session.isPaused
             let preset = session.graphicsQuality
@@ -205,7 +228,7 @@ struct GameSceneView: UIViewRepresentable {
             let menu = session.phase == .menu
             let interval = menu || (driving && session.raceElapsed < 3) ? 0.75 : 2.0
             let changed = quality != preset || viewport != view.bounds.size || activeDrive != driving
-                || highFrameRate != session.highFrameRateEnabled
+                || highFrameRate != session.highFrameRateEnabled || paused != session.isPaused
             guard force || changed || elapsed >= interval || sampleTime == 0 else { return }
             let rendered = world?.renderedFrames ?? 0
             let process = ProcessInfo.processInfo
@@ -232,14 +255,11 @@ struct GameSceneView: UIViewRepresentable {
             sampleFrames = rendered
             sampleTime = now
             activeDrive = driving
+            paused = session.isPaused
+            if viewport != view.bounds.size { previousMirror = 0 }
             viewport = view.bounds.size
             if view.preferredFramesPerSecond != hz { view.preferredFramesPerSecond = hz }
-            if force || target != hz {
-                // Match the simulation clock to SceneKit. ProMotion can step
-                // down between 120 and 60 when a frame takes longer to draw.
-                displayLink?.preferredFrameRateRange = CAFrameRateRange(
-                    minimum: Float(min(60, hz)), maximum: Float(hz), preferred: Float(hz))
-            }
+            if target != hz { setCadence(hz) }
             target = hz
             let native = screen?.scale ?? view.traitCollection.displayScale
             let pixels: Double = preset == .ultra ? 2_200_000 : preset == .cinematic ? 1_600_000 : 1_080_000
@@ -247,6 +267,7 @@ struct GameSceneView: UIViewRepresentable {
                                      native: Double(native), pixels: pixels)
             if scale > 0 && abs(view.contentScaleFactor - CGFloat(scale)) > 0.001 {
                 view.contentScaleFactor = CGFloat(scale)
+                previousMirror = 0
             }
         }
 

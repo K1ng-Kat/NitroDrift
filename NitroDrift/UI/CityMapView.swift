@@ -153,7 +153,20 @@ struct CityMapView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 3)
             } else if let race = session.courseRace {
                 VStack(alignment: .leading, spacing: 9) {
-                    Text(race.course.label).font(.headline).foregroundStyle(NitroTheme.lilac)
+                    if let gp = session.cupRace {
+                        Text(gp.title).foregroundStyle(NitroTheme.gold)
+                        ForEach(gp.order, id: \.self) { id in
+                            HStack(spacing: 6) {
+                                Circle().fill(GPGrid.color(id)).frame(width: 9, height: 9)
+                                Text(GPGrid.names[id])
+                                Spacer(minLength: 0)
+                                let passed = id == 0 ? race.splits.count : gp.drivers[id - 1].passed
+                                Text(passed == race.course.count ? "FIN" : "\(passed)/\(race.course.count)")
+                            }
+                        }
+                    } else {
+                        Text(race.course.label).font(.headline).foregroundStyle(NitroTheme.lilac)
+                    }
                     Text(race.progress)
                     Text(String(format: "%.1f s left", session.sprintTime)).foregroundStyle(NitroTheme.orange)
                     if let best = race.prior { Text(String(format: "Best %.2f s", best.total)) }

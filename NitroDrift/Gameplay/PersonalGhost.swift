@@ -34,7 +34,7 @@ final class PersonalGhost {
         playback.removeAll(keepingCapacity: true)
         // resetCar() changes the token but leaves the timer running. Never
         // interpolate through the teleport or erase the previous clean run.
-        guard session.phase == .driving, session.raceElapsed == 0,
+        guard session.phase == .driving, session.mode != .cup, session.raceElapsed == 0,
               let id = session.courseRace.map({ CourseBook.ghostKey($0.course.code) })
                 ?? Self.recordKey(session.mode, level: session.currentLevel.id) else { return }
         key = id

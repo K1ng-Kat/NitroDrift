@@ -18,6 +18,18 @@ struct GarageLook: Codable, Equatable {
     // Stable shader IDs also keep the saved pattern independent of picker order.
     enum Wrap: Int, Codable, CaseIterable {
         case stock = 0, twin = 1, offset = 2, slash = 3, fade = 4, grid = 5
+        case strobe = 6, arrow = 7, eclipse = 8
+
+        static func prize(_ cup: GPCup) -> GarageLook.Wrap {
+            switch cup {
+            case .neon: return .strobe
+            case .harbor: return .arrow
+            case .crown: return .eclipse
+            }
+        }
+
+        var prizeCup: GPCup? { GPCup.allCases.first { Self.prize($0) == self } }
+
         var title: String {
             switch self {
             case .stock: return "Stock"
@@ -26,6 +38,9 @@ struct GarageLook: Codable, Equatable {
             case .slash: return "Slash"
             case .fade: return "Fade"
             case .grid: return "Grid"
+            case .strobe: return "Strobe"
+            case .arrow: return "Arrow"
+            case .eclipse: return "Eclipse"
             }
         }
     }

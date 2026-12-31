@@ -280,12 +280,33 @@ enum VehicleFinish {
             ndInk = 1.0 - smoothstep(-ndAA, ndAA, ndBand);
         } else if (ndLivery.w < 4.5) {
             ndInk = smoothstep(-0.74, 1.35, dot(ndBody, float3(1.3, -1.0, 0.42)) + 0.52);
-        } else {
+        } else if (ndLivery.w < 5.5) {
             float2 ndTile = float2(ndBody.x + 0.35 * ndBody.y, ndBody.z - ndBody.y) / 0.245;
             float2 ndFeather = clamp(0.25 * fwidth(ndTile), float2(0.003), float2(0.24));
             float2 ndCheck = smoothstep(-ndFeather, ndFeather, abs(fract(ndTile * 0.5) - 0.5) - 0.25);
             ndInk = (ndCheck.x + ndCheck.y - 2.0 * ndCheck.x * ndCheck.y)
                   * smoothstep(-1.12, 0.45, ndBody.z);
+        } else if (ndLivery.w < 6.5) {
+            // Strobe: five progressively wider rakes in each group.
+            float ndPulse = dot(ndBody, float3(1.0, -0.68, 0.63)) / 0.25;
+            float ndWidth = 0.08 * (1.0 + floor(fract(ndPulse * 0.2) * 5.0));
+            float ndAA = clamp(0.5 * fwidth(ndPulse), 0.002, 0.22);
+            ndInk = 1.0 - smoothstep(-ndAA, ndAA, abs(fract(ndPulse) - 0.5) - ndWidth);
+        } else if (ndLivery.w < 7.5) {
+            // Arrow: fold the bands along the spine, pointing towards -Z.
+            float ndTip = (ndBody.z - 0.78 * abs(ndBody.x) + 0.56 * ndBody.y) / 0.82;
+            float ndAA = clamp(0.5 * fwidth(ndTip), 0.002, 0.22);
+            ndInk = 1.0 - smoothstep(-ndAA, ndAA, abs(fract(ndTip) - 0.5) - 0.195);
+        } else {
+            // Eclipse: offset moon and thin halo on hood, roof and deck.
+            float2 ndOrbit = ndBody.xz;
+            float ndAA = clamp(0.5 * length(fwidth(ndOrbit)), 0.002, 0.09);
+            ndOrbit.y -= round(ndOrbit.y / 1.64) * 1.64;
+            float ndRadius = length(ndOrbit);
+            float ndMoon = max(ndRadius - 0.52, 0.45 - distance(ndOrbit, float2(-0.15, -0.04)));
+            float ndHalo = abs(ndRadius - 0.665) - 0.04;
+            float ndRail = abs(abs(ndBody.x) - 0.81) - 0.045;
+            ndInk = 1.0 - smoothstep(-ndAA, ndAA, min(ndRail, min(ndMoon, ndHalo)));
         }
     }
     float3 ndBase = mix(ndPigment, ndLivery.rgb, ndInk)

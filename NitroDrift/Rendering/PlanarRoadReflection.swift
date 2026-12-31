@@ -35,6 +35,9 @@ final class PlanarRoadReflection {
     private func allocate(width: Int, height: Int) -> Bool {
         let color = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba16Float, width: width, height: height, mipmapped: true)
+        // Keep the base image exactly half the drawable in both dimensions.
+        // Avoid reducing it all the way to 1x1 on every wet frame.
+        color.mipmapLevelCount = min(color.mipmapLevelCount, FrameBudget.mirrorMipCount(height: height))
         color.usage = [.renderTarget, .shaderRead]
         color.storageMode = .private
         let depth = MTLTextureDescriptor.texture2DDescriptor(
@@ -71,9 +74,14 @@ final class PlanarRoadReflection {
     func render(from camera: SCNNode, pixels: CGSize, surfaces: [SCNMaterial], lights: NightLighting?) {
         guard let source = camera.camera, pixels.width >= 2, pixels.height >= 2,
               inFlight.wait(timeout: .now()) == .success else { return }
+        // During a resize, keep the last valid material binding until there
+        // is a command buffer available to fill the replacement.
+        guard let commands = queue.makeCommandBuffer() else {
+            inFlight.signal()
+            return
+        }
         prepare(pixels: pixels, surfaces: surfaces, lights: lights)
-        guard let image = pass.colorAttachments[0].texture,
-              let commands = queue.makeCommandBuffer() else {
+        guard let image = pass.colorAttachments[0].texture else {
             inFlight.signal()
             return
         }
@@ -89,10 +97,10 @@ final class PlanarRoadReflection {
         transform.columns.3.y = 2 * Self.height - transform.columns.3.y
         transform.columns.1 = -transform.columns.1
         eye.simdTransform = transform
-        lens.projectionDirection = source.projectionDirection
-        lens.fieldOfView = source.fieldOfView
-        lens.zNear = source.zNear
-        lens.zFar = source.zFar
+        if lens.projectionDirection != source.projectionDirection { lens.projectionDirection = source.projectionDirection }
+        if lens.fieldOfView != source.fieldOfView { lens.fieldOfView = source.fieldOfView }
+        if lens.zNear != source.zNear { lens.zNear = source.zNear }
+        if lens.zFar != source.zFar { lens.zFar = source.zFar }
         let viewport = CGRect(x: 0, y: 0, width: width, height: height)
         pass.depthAttachment.clearDepth = renderer.usesReverseZ ? 0 : 1
         commands.label = "Road reflection"
@@ -100,7 +108,7 @@ final class PlanarRoadReflection {
         // Unlike render(atTime:...), this does not advance animations, physics
         // or particles a second time.
         renderer.render(withViewport: viewport, commandBuffer: commands, passDescriptor: pass)
-        if let blit = commands.makeBlitCommandEncoder() {
+        if image.mipmapLevelCount > 1, let blit = commands.makeBlitCommandEncoder() {
             blit.generateMipmaps(for: image)
             blit.endEncoding()
         }
